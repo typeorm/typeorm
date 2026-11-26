@@ -612,7 +612,6 @@ export class PostgresQueryRunner
 
             for (const column of generatedColumns) {
                 const insertQuery = this.insertTypeormMetadataSql({
-                    database: this.driver.database,
                     schema: parsedTableName.schema,
                     table: parsedTableName.tableName,
                     type: MetadataTableType.GENERATED_COLUMN,
@@ -621,7 +620,6 @@ export class PostgresQueryRunner
                 })
 
                 const deleteQuery = this.deleteTypeormMetadataSql({
-                    database: this.driver.database,
                     schema: parsedTableName.schema,
                     table: parsedTableName.tableName,
                     type: MetadataTableType.GENERATED_COLUMN,
@@ -726,7 +724,6 @@ export class PostgresQueryRunner
 
             for (const column of generatedColumns) {
                 const deleteQuery = this.deleteTypeormMetadataSql({
-                    database: this.driver.database,
                     schema: parsedTableName.schema,
                     table: parsedTableName.tableName,
                     type: MetadataTableType.GENERATED_COLUMN,
@@ -736,7 +733,6 @@ export class PostgresQueryRunner
 
                 if (column.asExpression) {
                     const insertQuery = this.insertTypeormMetadataSql({
-                        database: this.driver.database,
                         schema: parsedTableName.schema,
                         table: parsedTableName.tableName,
                         type: MetadataTableType.GENERATED_COLUMN,
@@ -846,14 +842,12 @@ export class PostgresQueryRunner
         )
         if (hasGeneratedColumns) {
             const updateQuery = this.updateTypeormMetadataSql({
-                database: this.driver.database,
                 schema: schemaName,
                 table: oldTableName,
                 type: MetadataTableType.GENERATED_COLUMN,
                 valueToSet: { table: newTableName },
             })
             const revertUpdateQuery = this.updateTypeormMetadataSql({
-                database: this.driver.database,
                 schema: schemaName,
                 table: newTableName,
                 type: MetadataTableType.GENERATED_COLUMN,
@@ -1224,7 +1218,6 @@ export class PostgresQueryRunner
             parsedTableName.schema ??= await this.getCurrentSchema()
 
             const insertQuery = this.insertTypeormMetadataSql({
-                database: this.driver.database,
                 schema: parsedTableName.schema,
                 table: parsedTableName.tableName,
                 type: MetadataTableType.GENERATED_COLUMN,
@@ -1233,7 +1226,6 @@ export class PostgresQueryRunner
             })
 
             const deleteQuery = this.deleteTypeormMetadataSql({
-                database: this.driver.database,
                 schema: parsedTableName.schema,
                 table: parsedTableName.tableName,
                 type: MetadataTableType.GENERATED_COLUMN,
@@ -1385,7 +1377,6 @@ export class PostgresQueryRunner
                     parsedTableName.schema ??= await this.getCurrentSchema()
 
                     const updateQuery = this.updateTypeormMetadataSql({
-                        database: this.driver.database,
                         schema: parsedTableName.schema,
                         table: parsedTableName.tableName,
                         type: MetadataTableType.GENERATED_COLUMN,
@@ -1393,7 +1384,6 @@ export class PostgresQueryRunner
                         valueToSet: { name: newColumn.name },
                     })
                     const revertUpdateQuery = this.updateTypeormMetadataSql({
-                        database: this.driver.database,
                         schema: parsedTableName.schema,
                         table: parsedTableName.tableName,
                         type: MetadataTableType.GENERATED_COLUMN,
@@ -2459,7 +2449,6 @@ export class PostgresQueryRunner
 
                     upQueries.push(
                         this.deleteTypeormMetadataSql({
-                            database: this.driver.database,
                             schema: parsedTableName.schema,
                             table: parsedTableName.tableName,
                             type: MetadataTableType.GENERATED_COLUMN,
@@ -2469,7 +2458,6 @@ export class PostgresQueryRunner
                     // However, we can't copy it back on downgrade. It needs to regenerate.
                     downQueries.push(
                         this.insertTypeormMetadataSql({
-                            database: this.driver.database,
                             schema: parsedTableName.schema,
                             table: parsedTableName.tableName,
                             type: MetadataTableType.GENERATED_COLUMN,
@@ -2704,7 +2692,6 @@ export class PostgresQueryRunner
             parsedTableName.schema ??= await this.getCurrentSchema()
 
             const deleteQuery = this.deleteTypeormMetadataSql({
-                database: this.driver.database,
                 schema: parsedTableName.schema,
                 table: parsedTableName.tableName,
                 type: MetadataTableType.GENERATED_COLUMN,
@@ -2714,7 +2701,6 @@ export class PostgresQueryRunner
 
             if (column.asExpression) {
                 const insertQuery = this.insertTypeormMetadataSql({
-                    database: this.driver.database,
                     schema: parsedTableName.schema,
                     table: parsedTableName.tableName,
                     type: MetadataTableType.GENERATED_COLUMN,
@@ -4208,7 +4194,6 @@ export class PostgresQueryRunner
                                 // We cannot relay on information_schema.columns.generation_expression, because it is formatted different.
                                 const asExpressionQuery =
                                     this.selectTypeormMetadataSql({
-                                        database: currentDatabase,
                                         schema: dbTable["table_schema"],
                                         table: dbTable["table_name"],
                                         type: MetadataTableType.GENERATED_COLUMN,

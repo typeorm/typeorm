@@ -42,6 +42,23 @@ describe("database schema > generated columns > postgres", () => {
             }),
         ))
 
+    // see https://github.com/typeorm/typeorm/issues/9776
+    it("should not generate queries when the metadata was written for another database name", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await dataSource.query(
+                    `UPDATE "typeorm_metadata" SET "database" = 'another_database'`,
+                )
+
+                const sqlInMemory = await dataSource.driver
+                    .createSchemaBuilder()
+                    .log()
+
+                sqlInMemory.upQueries.length.should.be.equal(0)
+                sqlInMemory.downQueries.length.should.be.equal(0)
+            }),
+        ))
+
     it("should create table with generated columns", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
@@ -80,7 +97,7 @@ describe("database schema > generated columns > postgres", () => {
                 )
                 metadataRecords.length.should.be.equal(1)
                 metadataRecords[0].should.be.eql({
-                    database: dataSource.options.database,
+                    database: null,
                     schema: humanTable.schema,
                     name: "name",
                     table: "human",
