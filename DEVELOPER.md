@@ -71,10 +71,10 @@ pnpm install
 ```
 
 This installs every project in the workspace: the packages under `packages/`
-(including `typeorm` itself, in `packages/typeorm`) and the `playground` example.
+(including `typeorm` itself, in `packages/typeorm`) and the `apps/playground` example.
 The repository root is the workspace root and is not a published package.
 
-`packages/legacy-naming-strategies` and `playground` depend on `typeorm`. Its manifest sets
+`packages/legacy-naming-strategies` and `apps/playground` depend on `typeorm`. Its manifest sets
 `publishConfig.directory` to `build/package`, so pnpm links them to the build
 output rather than to the source tree. Until you have run `pnpm run package`
 (see [Building](#building)), that link points at a directory that does not

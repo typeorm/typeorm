@@ -6,9 +6,11 @@
 .pnpm-store/
 build/
 coverage/
+dist/
 node_modules/
 .nvmrc
 .node-version
+mise.toml
 *.lcov
 
 ### VisualStudioCode ###
