@@ -4,6 +4,7 @@ import type { DeepPartial } from "../../../src"
 import { OrmUtils } from "../../../src/util/OrmUtils"
 
 describe(`OrmUtils`, () => {
+    // Regression: https://github.com/typeorm/typeorm/issues/13123
     describe("uniq", () => {
         for (const value of [0, false, "", null, undefined]) {
             it(`deduplicates ${String(value)} using a callback`, () => {
