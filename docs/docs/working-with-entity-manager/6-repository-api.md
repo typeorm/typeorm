@@ -290,7 +290,7 @@ await repository.softDelete({ firstName: "Jake" })
 
 // An array of condition objects is OR'd into one query
 await repository.softDelete([{ firstName: "Jake" }, { age: 25 }, { id: 42 }])
-// executes one UPDATE setting deletedAt WHERE firstName = Jake OR age = 25 OR id = 42
+// executes UPDATE entity SET deletedAt = NOW() WHERE firstName = Jake OR age = 25 OR id = 42
 ```
 
 - `softRemove` and `recover` - This is alternative to `softDelete` and `restore`.
