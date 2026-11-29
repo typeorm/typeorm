@@ -78,4 +78,4 @@ jobs:
         working-directory: packages/legacy-naming-strategies
 
       # publish
-      - run: pnpm exec pkg-pr-new publish ${{ env.PACKAGES }} --template='./playground'
+      - run: pnpm exec pkg-pr-new publish ${{ env.PACKAGES }} --template='./apps/playground'
