@@ -251,6 +251,9 @@ importers:
         specifier: workspace:*
         version: link:../../packages/typeorm/build/package
     devDependencies:
+      '@tsconfig/node20':
+        specifier: ^20.1.11
+        version: 20.1.11
       '@types/node':
         specifier: ^20.19.43
         version: 20.19.43
