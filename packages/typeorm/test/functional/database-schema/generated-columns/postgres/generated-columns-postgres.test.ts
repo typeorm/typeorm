@@ -59,6 +59,25 @@ describe("database schema > generated columns > postgres", () => {
             }),
         ))
 
+    it("should prefer the metadata of the current database over rows written for another database name", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await dataSource.query(
+                    `INSERT INTO "typeorm_metadata" ("type", "database", "schema", "table", "name", "value") SELECT "type", 'another_database', "schema", "table", "name", 'outdated' FROM "typeorm_metadata"`,
+                )
+                await dataSource.query(
+                    `UPDATE "typeorm_metadata" SET "database" = current_database() WHERE "database" IS NULL`,
+                )
+
+                const sqlInMemory = await dataSource.driver
+                    .createSchemaBuilder()
+                    .log()
+
+                sqlInMemory.upQueries.length.should.be.equal(0)
+                sqlInMemory.downQueries.length.should.be.equal(0)
+            }),
+        ))
+
     it("should create table with generated columns", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {

@@ -4200,12 +4200,18 @@ export class PostgresQueryRunner
                                         name: tableColumn.name,
                                     })
 
-                                const results = await this.query(
-                                    asExpressionQuery.query,
-                                    asExpressionQuery.parameters,
-                                )
-                                if (results[0]?.value) {
-                                    tableColumn.asExpression = results[0].value
+                                const results: ObjectLiteral[] =
+                                    await this.query(
+                                        asExpressionQuery.query,
+                                        asExpressionQuery.parameters,
+                                    )
+                                const metadata =
+                                    results.find(
+                                        (result) =>
+                                            result.database === currentDatabase,
+                                    ) ?? results[0]
+                                if (metadata?.value) {
+                                    tableColumn.asExpression = metadata.value
                                 } else {
                                     tableColumn.asExpression = ""
                                 }
