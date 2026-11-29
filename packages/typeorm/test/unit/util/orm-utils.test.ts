@@ -4,6 +4,34 @@ import type { DeepPartial } from "../../../src"
 import { OrmUtils } from "../../../src/util/OrmUtils"
 
 describe(`OrmUtils`, () => {
+    describe("uniq", () => {
+        for (const value of [0, false, "", null, undefined]) {
+            it(`deduplicates ${String(value)} using a callback`, () => {
+                expect(
+                    OrmUtils.uniq([value, value], (item) => item),
+                ).to.deep.equal([value])
+            })
+        }
+
+        it("deduplicates empty strings by property", () => {
+            expect(
+                OrmUtils.uniq(["", "", "a", "b", "ab"], "length"),
+            ).to.deep.equal(["", "a", "ab"])
+        })
+
+        it("preserves the first object for each callback value", () => {
+            const first = { id: 0 }
+            const second = { id: 1 }
+            const input = [first, { id: 0 }, second, { id: 1 }]
+
+            expect(OrmUtils.uniq(input, (item) => item.id)).to.deep.equal([
+                first,
+                second,
+            ])
+            expect(input).to.have.length(4)
+        })
+    })
+
     describe("parseSqlCheckExpression", () => {
         it("parses a simple CHECK constraint", () => {
             // Spaces between CHECK values
