@@ -26,7 +26,7 @@ Based on [tedious](https://tediousjs.github.io/node-mssql/) MSSQL implementation
 
 - `schema` - Schema name. Default is "dbo".
 
-- `domain` - Once you set domain, the driver will connect to SQL Server using domain login.
+- `authentication` - Authentication method to use. To connect using a Windows domain login, use the `ntlm` type, e.g. `{ type: "ntlm", options: { domain: "MYDOMAIN", userName: "user", password: "pass" } }`.
 
 - `connectionTimeout` - Connection timeout in ms (default: `15000`).
 
