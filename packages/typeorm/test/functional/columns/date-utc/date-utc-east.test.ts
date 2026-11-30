@@ -18,6 +18,7 @@ describe("columns > date utc flag > east of UTC", () => {
         process.env.TZ = "Asia/Tokyo"
         dataSources = await createTestingConnections({
             entities: [Event],
+            enabledDrivers: ["postgres", "cockroachdb"],
         })
     })
 
