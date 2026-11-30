@@ -30,6 +30,14 @@ export class InsertQueryBuilder<
 > extends QueryBuilder<Entity> {
     readonly "@instanceof" = Symbol.for("InsertQueryBuilder")
 
+    /**
+     * Values generated for create and update date columns, per value set and generator.
+     */
+    protected generatedDateValues = new WeakMap<
+        ObjectLiteral,
+        Map<() => unknown, unknown>
+    >()
+
     // -------------------------------------------------------------------------
     // Public Implemented Methods
     // -------------------------------------------------------------------------
@@ -1493,6 +1501,29 @@ export class InsertQueryBuilder<
     }
 
     /**
+     * Generates the value of a create or update date column for a value set once,
+     * so columns sharing a generator get one value per row, as with the database clock,
+     * and the query built again (e.g. logged, then executed) binds the same value.
+     *
+     * @param valueSet
+     * @param column
+     */
+    protected generateDateValue(
+        valueSet: ObjectLiteral,
+        column: ColumnMetadata,
+    ): unknown {
+        const generator = column.value!
+        let values = this.generatedDateValues.get(valueSet)
+        if (!values) {
+            values = new Map()
+            this.generatedDateValues.set(valueSet, values)
+        }
+        if (!values.has(generator)) values.set(generator, generator())
+
+        return values.get(generator)
+    }
+
+    /**
      * Create upsert search condition expression.
      *
      * @param mainTableOrAlias
@@ -1575,7 +1606,8 @@ export class InsertQueryBuilder<
             !!column.value &&
             value === undefined
         let generatedValue: unknown
-        if (isDateValueGenerated) value = generatedValue = column.value!()
+        if (isDateValueGenerated)
+            value = generatedValue = this.generateDateValue(valueSet, column)
 
         if (!(typeof value === "function")) {
             // make sure our value is normalized by a driver

@@ -1,6 +1,6 @@
 import "reflect-metadata"
 import { expect } from "chai"
-import type { DataSource } from "../../../../src"
+import { DataSource, EntitySchema } from "../../../../src"
 import {
     closeTestingConnections,
     createTestingConnections,
@@ -24,6 +24,7 @@ describe("columns > date value", () => {
                 "oracle",
                 "postgres",
                 "sap",
+                "spanner",
                 "sqljs",
             ],
         })
@@ -58,7 +59,7 @@ describe("columns > date value", () => {
                 const post = await repository.save({ id: 1, title: "a" })
 
                 expect(post.createdAt).to.be.a("string")
-                expect(post.updatedAt).to.be.a("string")
+                expect(post.updatedAt).to.equal(post.createdAt)
 
                 const loaded = await repository.findOneByOrFail({ id: 1 })
                 expect(loaded.createdAt).to.equal(post.createdAt)
@@ -197,4 +198,38 @@ describe("columns > date value", () => {
                 expect(loaded.updatedAt > tag.updatedAt).to.be.true
             }),
         ))
+
+    it("should bind the same values when the query is built again", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const query = dataSource
+                    .createQueryBuilder()
+                    .insert()
+                    .into(Post)
+                    .values({ id: 1, title: "a" })
+
+                const [, logged] = query.getQueryAndParameters()
+                const [, executed] = query.getQueryAndParameters()
+                expect(executed).to.deep.equal(logged)
+            }),
+        ))
+
+    it("should reject a value on a column that is not a create or update date", async () => {
+        const dataSource = new DataSource({
+            type: "sqljs",
+            entities: [
+                new EntitySchema<{ id: number; title: string }>({
+                    name: "invalid",
+                    columns: {
+                        id: { type: Number, primary: true },
+                        title: { type: String, value: () => "a" },
+                    },
+                }),
+            ],
+        })
+
+        await expect(dataSource.initialize()).to.be.rejectedWith(
+            'Column invalid.title defines "value"',
+        )
+    })
 })

@@ -12,6 +12,7 @@ import { ObjectUtils } from "../util/ObjectUtils"
 import { InstanceChecker } from "../util/InstanceChecker"
 import { areUint8ArraysEqual, isUint8Array } from "../util/Uint8ArrayUtils"
 import type { VirtualColumnOptions } from "../decorator/options/VirtualColumnOptions"
+import type { DateColumnOptions } from "../decorator/options/DateColumnOptions"
 
 /**
  * This metadata contains all information about entity's column.
@@ -401,7 +402,8 @@ export class ColumnMetadata {
             this.default = options.args.options.default
         if (options.args.options.onUpdate)
             this.onUpdate = options.args.options.onUpdate
-        if (options.args.options.value) this.value = options.args.options.value
+        if ((options.args.options as DateColumnOptions).value)
+            this.value = (options.args.options as DateColumnOptions).value
         if (options.args.options.generatedIdentity)
             this.generatedIdentity = options.args.options.generatedIdentity
         if (

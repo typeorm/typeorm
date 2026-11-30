@@ -22,10 +22,10 @@ export class Post {
     @Column()
     title: string
 
-    @CreateDateColumn({ type: "varchar", length: 28, value: nextTimestamp })
+    @CreateDateColumn({ type: String, length: 28, value: nextTimestamp })
     createdAt: string
 
-    @UpdateDateColumn({ type: "varchar", length: 28, value: nextTimestamp })
+    @UpdateDateColumn({ type: String, length: 28, value: nextTimestamp })
     updatedAt: string
 
     @DeleteDateColumn({ nullable: true })

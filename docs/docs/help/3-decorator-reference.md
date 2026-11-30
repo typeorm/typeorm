@@ -296,23 +296,23 @@ pass `value`. TypeORM binds the returned value on insert and on every update, so
 and creates the column without a default:
 
 ```typescript
+const now = () => new Date().toISOString()
+
 @Entity()
 export class User {
-    @CreateDateColumn({
-        type: "varchar",
-        length: 24,
-        value: () => new Date().toISOString(),
-    })
+    @CreateDateColumn({ type: "varchar", length: 24, value: now })
     createdDate: string
 
-    @UpdateDateColumn({
-        type: "varchar",
-        length: 24,
-        value: () => new Date().toISOString(),
-    })
+    @UpdateDateColumn({ type: "varchar", length: 24, value: now })
     updatedDate: string
 }
 ```
+
+Columns given the same function share one value per inserted row, like the database clock.
+`value` is supported only by these two decorators.
+
+Since the column has no default, a row inserted without TypeORM's value, such as raw SQL,
+another application or `insert ... select` leaving out the column, fails the `NOT NULL` constraint.
 
 #### `@DeleteDateColumn`
 

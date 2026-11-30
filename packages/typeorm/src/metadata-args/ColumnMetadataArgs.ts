@@ -1,4 +1,5 @@
 import type { ColumnOptions } from "../decorator/options/ColumnOptions"
+import type { DateColumnOptions } from "../decorator/options/DateColumnOptions"
 import type { ColumnMode } from "./types/ColumnMode"
 
 /**
@@ -25,5 +26,5 @@ export interface ColumnMetadataArgs {
     /**
      * Extra column options.
      */
-    readonly options: ColumnOptions
+    readonly options: ColumnOptions | DateColumnOptions
 }

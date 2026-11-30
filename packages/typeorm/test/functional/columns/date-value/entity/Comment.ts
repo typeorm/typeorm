@@ -20,7 +20,7 @@ export class Comment {
     text: string
 
     @CreateDateColumn({
-        type: "varchar",
+        type: String,
         length: 30,
         transformer: prefix,
         value: nextTimestamp,

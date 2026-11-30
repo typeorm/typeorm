@@ -295,6 +295,7 @@ export function setupTestingConnections(
 class GeneratedColumnReplacerSubscriber implements EntitySubscriberInterface {
     static globalIncrementValues: { [entityName: string]: number } = {}
     beforeInsert(event: InsertEvent<any>): Promise<any> | void {
+        const generated = new Map<() => unknown, unknown>()
         event.metadata.columns.map((column) => {
             if (column.generationStrategy === "increment") {
                 if (
@@ -320,7 +321,14 @@ class GeneratedColumnReplacerSubscriber implements EntitySubscriberInterface {
                 (column.isCreateDate || column.isUpdateDate) &&
                 !column.getEntityValue(event.entity)
             ) {
-                column.setEntityValue(event.entity, new Date())
+                // columns sharing a generator get one value, as on drivers with a column default
+                let value: unknown = new Date()
+                if (column.value) {
+                    if (!generated.has(column.value))
+                        generated.set(column.value, column.value())
+                    value = generated.get(column.value)
+                }
+                column.setEntityValue(event.entity, value)
             } else if (
                 !column.isCreateDate &&
                 !column.isUpdateDate &&

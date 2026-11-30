@@ -14,13 +14,13 @@ export const TagSchema = new EntitySchema<Tag>({
         id: { type: Number, primary: true },
         name: { type: String },
         createdAt: {
-            type: "varchar",
+            type: String,
             length: 28,
             createDate: true,
             value: nextTimestamp,
         },
         updatedAt: {
-            type: "varchar",
+            type: String,
             length: 28,
             updateDate: true,
             value: nextTimestamp,
