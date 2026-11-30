@@ -204,7 +204,7 @@ function HomepageFeatures() {
 function CodeExampleSection() {
     const [activeTab, setActiveTab] = React.useState("entity")
 
-    const handleTabClick = (tab) => {
+    const handleTabClick = (tab: string) => {
         setActiveTab(tab)
     }
 

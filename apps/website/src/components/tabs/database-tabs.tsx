@@ -1,5 +1,5 @@
 import React from "react"
-import type { PropsWithChildren, ReactNode } from "react"
+import type { FC, PropsWithChildren } from "react"
 import Tabs from "@theme/Tabs"
 import TabItem from "@theme/TabItem"
 import { databases, type DatabaseName } from "@site/src/constants/databases"
@@ -11,12 +11,15 @@ type DatabaseTabProps = PropsWithChildren<{
 // Marker component: only used to declare DatabaseTabs children in MDX; its
 // `value` and `children` props are consumed by DatabaseTabs, so it is never
 // rendered on its own.
-export const DatabaseTab = (_: DatabaseTabProps): null => null
+export const DatabaseTab: FC<DatabaseTabProps> = () => null
 
 export const DatabaseTabs = ({ children }: PropsWithChildren) => {
     const seen = new Set<DatabaseName>()
     const entries = React.Children.toArray(children).map((child, index) => {
-        if (!React.isValidElement(child) || child.type !== DatabaseTab) {
+        if (
+            !React.isValidElement<DatabaseTabProps>(child) ||
+            child.type !== DatabaseTab
+        ) {
             throw new Error(
                 `<DatabaseTabs>: child at position ${index} is not a <DatabaseTab>. Only <DatabaseTab value="…"> children are allowed.`,
             )

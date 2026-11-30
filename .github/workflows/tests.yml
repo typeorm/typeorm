@@ -39,7 +39,7 @@ jobs:
 
             docs: &docs
               - *package-json
-              - docs/**/*
+              - apps/website/**/*
 
             src: &src
               - *package-json
