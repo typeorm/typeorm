@@ -202,9 +202,10 @@ function HomepageFeatures() {
 }
 
 function CodeExampleSection() {
-    const [activeTab, setActiveTab] = React.useState("entity")
+    const [activeTab, setActiveTab] =
+        React.useState<keyof typeof codeExamples>("entity")
 
-    const handleTabClick = (tab: string) => {
+    const handleTabClick = (tab: keyof typeof codeExamples) => {
         setActiveTab(tab)
     }
 

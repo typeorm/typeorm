@@ -50,6 +50,8 @@ export const DatabaseTabs = ({ children }: PropsWithChildren) => {
 
     const values = entries.map(({ value, db }) => ({
         value,
+        // Docusaurus types `label` as a string, but renders it as a React node,
+        // which lets us show the database icon instead of text.
         label: (
             <img
                 src={db.icon}
@@ -60,7 +62,7 @@ export const DatabaseTabs = ({ children }: PropsWithChildren) => {
                 height={40}
                 style={{ verticalAlign: "middle" }}
             />
-        ),
+        ) as unknown as string,
     }))
 
     return (
