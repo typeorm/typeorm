@@ -67,10 +67,7 @@ export class SubjectTopologicalSorter {
             sortedNonNullableEntityTargets.forEach((sortedEntityTarget) => {
                 const entityTargetSubjects = this.subjects.filter(
                     (subject) =>
-                        subject.metadata.targetName === sortedEntityTarget ||
-                        subject.metadata.inheritanceTree.some(
-                            (s) => s.name === sortedEntityTarget,
-                        ),
+                        subject.metadata.targetName === sortedEntityTarget,
                 )
                 sortedSubjects.push(...entityTargetSubjects)
                 this.removeAlreadySorted(entityTargetSubjects)
@@ -86,11 +83,7 @@ export class SubjectTopologicalSorter {
 
         sortedOtherEntityTargets.forEach((sortedEntityTarget) => {
             const entityTargetSubjects = this.subjects.filter(
-                (subject) =>
-                    subject.metadata.targetName === sortedEntityTarget ||
-                    subject.metadata.inheritanceTree.some(
-                        (s) => s.name === sortedEntityTarget,
-                    ),
+                (subject) => subject.metadata.targetName === sortedEntityTarget,
             )
             sortedSubjects.push(...entityTargetSubjects)
             this.removeAlreadySorted(entityTargetSubjects)
@@ -135,36 +128,113 @@ export class SubjectTopologicalSorter {
      * We need to execute insertions first for entities which non-nullable relations.
      */
     protected getNonNullableDependencies(): string[][] {
-        return this.metadatas.reduce((dependencies, metadata) => {
-            metadata.relationsWithJoinColumns.forEach((relation) => {
-                if (relation.isNullable) return
-
-                dependencies.push([
-                    metadata.targetName,
-                    relation.inverseEntityMetadata.targetName,
-                ])
-            })
-            return dependencies
-        }, [] as string[][])
+        return this.collectDependencies(true)
     }
 
     /**
-     * Gets dependency tree for all entity metadatas with non-nullable relations.
-     * We need to execute insertions first for entities which non-nullable relations.
+     * Gets dependency tree for all entity metadatas.
      */
     protected getDependencies(): string[][] {
-        return this.metadatas.reduce((dependencies, metadata) => {
-            metadata.relationsWithJoinColumns.forEach((relation) => {
-                // if relation is self-referenced we skip it
-                if (relation.inverseEntityMetadata === metadata) return
+        return this.collectDependencies(false)
+    }
 
+    /**
+     * Collects dependency edges between entity targets, including edges to
+     * present single-table inheritance child entities when a relation targets
+     * their parent entity.
+     *
+     * @param nonNullableOnly Whether to include only non-nullable relations.
+     * @returns Directed dependency edges `[dependentTargetName, referencedTargetName]`.
+     */
+    protected collectDependencies(nonNullableOnly: boolean): string[][] {
+        const dependencies: string[][] = []
+        const singleTableChildCandidates: [string, string][] = []
+
+        this.metadatas.forEach((metadata) => {
+            metadata.relationsWithJoinColumns.forEach((relation) => {
+                if (nonNullableOnly && relation.isNullable) return
+                // if relation is self-referenced we skip it
+                if (
+                    !nonNullableOnly &&
+                    relation.inverseEntityMetadata === metadata
+                )
+                    return
+
+                const inverseMetadata = relation.inverseEntityMetadata
                 dependencies.push([
                     metadata.targetName,
-                    relation.inverseEntityMetadata.targetName,
+                    inverseMetadata.targetName,
                 ])
+
+                // A relation targeting an STI parent (or intermediate child) can
+                // reference rows of any of its STI child entities stored in the
+                // same table. Record edges to present STI child metadatas directly
+                // rather than matching subjects via inheritanceTree, because an STI
+                // parent's inheritanceTree also contains its child classes.
+                if (
+                    inverseMetadata !== metadata &&
+                    inverseMetadata.childEntityMetadatas?.length &&
+                    inverseMetadata.childEntityMetadatas.indexOf(metadata) ===
+                        -1
+                ) {
+                    inverseMetadata.childEntityMetadatas.forEach(
+                        (childMetadata) => {
+                            if (childMetadata.tableType !== "entity-child")
+                                return
+                            if (this.metadatas.indexOf(childMetadata) === -1)
+                                return
+
+                            singleTableChildCandidates.push([
+                                metadata.targetName,
+                                childMetadata.targetName,
+                            ])
+                        },
+                    )
+                }
             })
-            return dependencies
-        }, [] as string[][])
+        })
+
+        // Add STI child edges only when they do not introduce a cycle
+        // (e.g. when a different STI sibling references the source entity).
+        singleTableChildCandidates.forEach(([from, to]) => {
+            if (
+                !dependencies.some(
+                    (edge) => edge[0] === from && edge[1] === to,
+                ) &&
+                !this.hasPath(dependencies, to, from)
+            ) {
+                dependencies.push([from, to])
+            }
+        })
+
+        return dependencies
+    }
+
+    /**
+     * Checks whether a directed path exists from `from` to `to` in `edges`.
+     *
+     * @param edges Directed dependency edges.
+     * @param from Start node name.
+     * @param to Target node name.
+     * @returns True if `to` is reachable from `from`.
+     */
+    protected hasPath(edges: string[][], from: string, to: string): boolean {
+        if (from === to) return true
+        const visited = new Set<string>([from])
+        const stack: string[] = [from]
+        while (stack.length > 0) {
+            const current = stack.pop()!
+            for (const edge of edges) {
+                if (edge[0] !== current) continue
+                const next = edge[1]
+                if (next === to) return true
+                if (!visited.has(next)) {
+                    visited.add(next)
+                    stack.push(next)
+                }
+            }
+        }
+        return false
     }
 
     /**
