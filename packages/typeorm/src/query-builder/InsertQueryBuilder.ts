@@ -1169,15 +1169,19 @@ export class InsertQueryBuilder<
             let updateExpression = ""
 
             if (Array.isArray(overwrite)) {
-                updateExpression += (overwrite || columns)
-                    ?.filter((column) => !conflict?.includes(column))
-                    .map(
-                        (column) =>
-                            `${tableAlias}.${this.escape(
-                                column,
-                            )} = ${mergeSourceAlias}.${this.escape(column)}`,
-                    )
-                    .join(", ")
+                updateExpression += [
+                    ...(overwrite || columns)
+                        .filter((column) => !conflict?.includes(column))
+                        .map(
+                            (column) =>
+                                `${tableAlias}.${this.escape(
+                                    column,
+                                )} = ${mergeSourceAlias}.${this.escape(column)}`,
+                        ),
+                    ...this.createUpdateDateValueExpressions(overwrite).map(
+                        (expression) => `${tableAlias}.${expression}`,
+                    ),
+                ].join(", ")
             }
 
             if (Array.isArray(overwrite) && skipUpdateIfNoValuesChanged) {
@@ -1335,6 +1339,10 @@ export class InsertQueryBuilder<
                             column.isGenerated &&
                             column.generationStrategy === "uuid" &&
                             !this.dataSource.driver.isUUIDGenerationSupported()
+                        ) &&
+                        !(
+                            (column.isCreateDate || column.isUpdateDate) &&
+                            column.value
                         )
                     ) {
                         if (
@@ -1461,13 +1469,8 @@ export class InsertQueryBuilder<
     }
 
     /**
-     * Create upsert search condition expression.
-     *
-     * @param mainTableOrAlias
-     */
-    /**
-     * Creates the ON DUPLICATE KEY UPDATE assignments of update date columns that
-     * generate their value in the application, since no ON UPDATE clause sets them.
+     * Creates the assignments of update date columns that generate their value in the
+     * application, for an upsert that updates the row, since no ON UPDATE clause sets them.
      *
      * @param excluded
      */
@@ -1489,6 +1492,11 @@ export class InsertQueryBuilder<
             )
     }
 
+    /**
+     * Create upsert search condition expression.
+     *
+     * @param mainTableOrAlias
+     */
     protected createUpsertConditionExpression(mainTableOrAlias: string) {
         if (!this.expressionMap.onUpdate.overwriteCondition) return ""
         const conditionsArray = []
@@ -1560,9 +1568,34 @@ export class InsertQueryBuilder<
         // extract real value from the entity
         let value = column.getEntityValue(valueSet)
 
+        // a create or update date column generating its value in the application gets that value,
+        // decided before the driver normalizes it, since a transformer may turn undefined into a value
+        const isDateValueGenerated =
+            (column.isCreateDate || column.isUpdateDate) &&
+            !!column.value &&
+            value === undefined
+        let generatedValue: unknown
+        if (isDateValueGenerated) value = generatedValue = column.value!()
+
         if (!(typeof value === "function")) {
             // make sure our value is normalized by a driver
             value = this.dataSource.driver.preparePersistentValue(value, column)
+        }
+
+        // the generated value is reported back in its persisted form, like a value the database returns.
+        // not when the row may already exist: an upsert keeps the stored create date, and the database reports the row it holds.
+        if (
+            isDateValueGenerated &&
+            !this.expressionMap.onUpdate &&
+            !this.expressionMap.onIgnore
+        ) {
+            if (!(valueSetIndex in this.expressionMap.locallyGenerated)) {
+                this.expressionMap.locallyGenerated[valueSetIndex] = {}
+            }
+            column.setEntityValue(
+                this.expressionMap.locallyGenerated[valueSetIndex],
+                typeof value === "function" ? generatedValue : value,
+            )
         }
 
         // newly inserted entities always have a version equal to 1 (first version)
@@ -1602,25 +1635,6 @@ export class InsertQueryBuilder<
         ) {
             value = RandomGenerator.uuidv4()
             expression += this.createParameter(value)
-
-            if (!(valueSetIndex in this.expressionMap.locallyGenerated)) {
-                this.expressionMap.locallyGenerated[valueSetIndex] = {}
-            }
-            column.setEntityValue(
-                this.expressionMap.locallyGenerated[valueSetIndex],
-                value,
-            )
-
-            // if a create or update date column generates its value in the application, insert that value
-        } else if (
-            (column.isCreateDate || column.isUpdateDate) &&
-            column.value &&
-            value === undefined
-        ) {
-            value = column.value()
-            expression += this.createParameter(
-                this.dataSource.driver.preparePersistentValue(value, column),
-            )
 
             if (!(valueSetIndex in this.expressionMap.locallyGenerated)) {
                 this.expressionMap.locallyGenerated[valueSetIndex] = {}

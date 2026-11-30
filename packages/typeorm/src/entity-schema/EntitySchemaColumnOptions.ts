@@ -121,6 +121,14 @@ export interface EntitySchemaColumnOptions extends SpatialColumnOptions {
     onUpdate?: string
 
     /**
+     * Generates the value of a create or update date column in the application.
+     * The returned value is bound as a parameter on insert and on every update,
+     * instead of the database's current timestamp, and no column default is created.
+     * Works only for create and update date columns.
+     */
+    value?: () => unknown
+
+    /**
      * The precision for a decimal (exact numeric) column (applies only for decimal column), which is the maximum
      * number of digits that are stored for the values.
      */

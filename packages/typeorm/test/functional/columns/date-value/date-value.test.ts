@@ -6,13 +6,15 @@ import {
     createTestingConnections,
     reloadTestingDatabases,
 } from "../../../utils/test-utils"
+import { Comment } from "./entity/Comment"
 import { Post } from "./entity/Post"
+import { TagSchema } from "./entity/Tag"
 
 describe("columns > date value", () => {
     let dataSources: DataSource[]
     before(async () => {
         dataSources = await createTestingConnections({
-            entities: [Post],
+            entities: [Comment, Post, TagSchema],
             enabledDrivers: [
                 "better-sqlite3",
                 "cockroachdb",
@@ -33,13 +35,18 @@ describe("columns > date value", () => {
         Promise.all(
             dataSources.map(async (dataSource) => {
                 const queryRunner = dataSource.createQueryRunner()
-                const table = await queryRunner.getTable("post")
-                await queryRunner.release()
+                try {
+                    for (const tableName of ["post", "tag"]) {
+                        const table = await queryRunner.getTable(tableName)
 
-                for (const name of ["createdAt", "updatedAt"]) {
-                    const column = table!.findColumnByName(name)!
-                    expect(column.default).to.be.undefined
-                    expect(column.onUpdate).to.be.undefined
+                        for (const name of ["createdAt", "updatedAt"]) {
+                            const column = table!.findColumnByName(name)!
+                            expect(column.default).to.be.undefined
+                            expect(column.onUpdate).to.be.undefined
+                        }
+                    }
+                } finally {
+                    await queryRunner.release()
                 }
             }),
         ))
@@ -107,12 +114,7 @@ describe("columns > date value", () => {
     it("should set a new update value on upsert", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
-                const { supportedUpsertTypes } = dataSource.driver
-                if (
-                    !supportedUpsertTypes.includes("on-conflict-do-update") &&
-                    !supportedUpsertTypes.includes("on-duplicate-key-update")
-                )
-                    return
+                if (!dataSource.driver.supportedUpsertTypes.length) return
 
                 const repository = dataSource.getRepository(Post)
                 const post = await repository.save({ id: 1, title: "a" })
@@ -123,6 +125,76 @@ describe("columns > date value", () => {
                 expect(loaded.title).to.equal("b")
                 expect(loaded.createdAt).to.equal(post.createdAt)
                 expect(loaded.updatedAt > post.updatedAt).to.be.true
+            }),
+        ))
+
+    it("should insert the generated values on upsert", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                if (!dataSource.driver.supportedUpsertTypes.length) return
+
+                const repository = dataSource.getRepository(Post)
+                await repository.upsert({ id: 1, title: "a" }, ["id"])
+
+                const loaded = await repository.findOneByOrFail({ id: 1 })
+                expect(loaded.createdAt).to.be.a("string")
+                expect(loaded.updatedAt).to.be.a("string")
+            }),
+        ))
+
+    it("should return the stored create value on a conflicting upsert", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                if (!dataSource.driver.supportedUpsertTypes.length) return
+
+                const repository = dataSource.getRepository(Post)
+                const post = await repository.save({ id: 1, title: "a" })
+
+                const result = await repository.upsert({ id: 1, title: "b" }, [
+                    "id",
+                ])
+                const { createdAt } = result.generatedMaps[0]
+
+                if (createdAt !== undefined)
+                    expect(createdAt).to.equal(post.createdAt)
+            }),
+        ))
+
+    it("should apply the transformer once to the generated value", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const repository = dataSource.getRepository(Comment)
+                const comment = await repository.save({ id: 1, text: "a" })
+
+                const row = await dataSource
+                    .createQueryBuilder()
+                    .select("comment.createdAt", "value")
+                    .from("comment", "comment")
+                    .getRawOne()
+                const stored = Object.values(row)[0] as string
+                expect(stored.startsWith("t:")).to.be.true
+
+                const loaded = await repository.findOneByOrFail({ id: 1 })
+                expect(loaded.createdAt).to.equal(stored.slice(2))
+
+                // drivers without RETURNING reload the row through the transformer and apply it again on save
+                if (dataSource.driver.isReturningSqlSupported("insert"))
+                    expect(comment.createdAt).to.equal(loaded.createdAt)
+            }),
+        ))
+
+    it("should generate the values of an entity schema", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const repository = dataSource.getRepository(TagSchema)
+                const tag = await repository.save({ id: 1, name: "a" })
+                expect(tag.createdAt).to.be.a("string")
+
+                await repository.update({ id: 1 }, { name: "b" })
+
+                const loaded = await repository.findOneByOrFail({ id: 1 })
+                expect(loaded.createdAt).to.equal(tag.createdAt)
+                expect(loaded.updatedAt > tag.updatedAt).to.be.true
             }),
         ))
 })

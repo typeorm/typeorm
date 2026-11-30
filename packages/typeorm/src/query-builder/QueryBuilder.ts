@@ -25,6 +25,7 @@ import type { NotBrackets } from "./NotBrackets"
 import { EntityPropertyNotFoundError } from "../error/EntityPropertyNotFoundError"
 import type { ReturningType } from "../driver/types/ReturningType"
 import type { OracleDriver } from "../driver/oracle/OracleDriver"
+import type { SqlServerDriver } from "../driver/sqlserver/SqlServerDriver"
 import { InstanceChecker } from "../util/InstanceChecker"
 import { escapeRegExp } from "../util/escapeRegExp"
 
@@ -482,12 +483,20 @@ export abstract class QueryBuilder<Entity extends ObjectLiteral> {
     ): string {
         if (!column.value) return expression
 
-        return this.createParameter(
-            this.dataSource.driver.preparePersistentValue(
-                column.value(),
-                column,
-            ),
+        let value = this.dataSource.driver.preparePersistentValue(
+            column.value(),
+            column,
         )
+
+        // support for SQL expressions, e.g. a date literal on oracle
+        if (typeof value === "function") return value()
+
+        if (this.dataSource.driver.options.type === "mssql")
+            value = (
+                this.dataSource.driver as SqlServerDriver
+            ).parametrizeValue(column, value)
+
+        return this.createParameter(value)
     }
 
     /**
