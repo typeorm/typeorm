@@ -1,0 +1,25 @@
+{
+  "name": "@typeorm/playground",
+  "version": "1.0.0",
+  "private": true,
+  "description": "",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "lint": "eslint",
+    "start": "node --loader ts-node/esm src/index.ts",
+    "typeorm": "typeorm-ts-node-esm -d ./src/ormconfig.ts"
+  },
+  "dependencies": {
+    "reflect-metadata": "^0.2.2",
+    "sql.js": "^1.17.0",
+    "ts-node": "^10.9.2",
+    "typeorm": "workspace:*"
+  },
+  "devDependencies": {
+    "@tsconfig/node20": "^20.1.11",
+    "@types/node": "^20.19.43",
+    "@types/sql.js": "^1.16.0",
+    "typescript": "^6.0.3"
+  }
+}
