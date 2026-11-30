@@ -102,16 +102,21 @@ export class DateUtils {
                 ? dayjs(mixedDate).toDate()
                 : mixedDate
 
-        if (toUtc)
-            date = new Date(
-                date.getUTCFullYear(),
-                date.getUTCMonth(),
-                date.getUTCDate(),
+        if (toUtc) {
+            const utcDate = new Date(0)
+            utcDate.setHours(
                 date.getUTCHours(),
                 date.getUTCMinutes(),
                 date.getUTCSeconds(),
                 date.getUTCMilliseconds(),
             )
+            utcDate.setFullYear(
+                date.getUTCFullYear(),
+                date.getUTCMonth(),
+                date.getUTCDate(),
+            )
+            date = utcDate
+        }
 
         if (!useMilliseconds) date.setUTCMilliseconds(0)
 
