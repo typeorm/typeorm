@@ -786,23 +786,22 @@ export class AuroraMysqlDriver implements Driver {
      * @param column
      */
     getColumnLength(column: ColumnMetadata | TableColumn): string {
-        const normalizedType = this.normalizeType(
-            column as ColumnMetadata,
-        ).toLowerCase() as ColumnType
-        if (
-            column.length &&
-            this.withLengthColumnTypes.includes(normalizedType)
-        )
-            return column.length.toString()
+        // a length declared in entity metadata is dropped for a type that
+        // accepts none (#12741). A hand-built TableColumn, as a migration
+        // writes one, keeps its length as written.
+        const acceptsLength =
+            InstanceChecker.isTableColumn(column) ||
+            this.withLengthColumnTypes.includes(
+                this.normalizeType(
+                    column as ColumnMetadata,
+                ).toLowerCase() as ColumnType,
+            )
+        if (column.length && acceptsLength) return column.length.toString()
 
         /**
          * fix https://github.com/typeorm/typeorm/issues/1139
          */
-        if (
-            column.generationStrategy === "uuid" &&
-            this.withLengthColumnTypes.includes(normalizedType)
-        )
-            return "36"
+        if (column.generationStrategy === "uuid" && acceptsLength) return "36"
 
         switch (column.type) {
             case String:

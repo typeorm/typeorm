@@ -5,6 +5,7 @@ import {
     closeTestingConnections,
     createTestingConnections,
 } from "../../../utils/test-utils"
+import { DriverUtils } from "../../../../src/driver/DriverUtils"
 import { Item } from "./entity/Item"
 
 // https://github.com/typeorm/typeorm/issues/12741
@@ -43,12 +44,24 @@ describe("schema builder > column length", () => {
                 await queryRunner.release()
                 const reference = table!.findColumnByName("reference")!
 
-                if (dataSource.options.type === "mysql") {
-                    expect(reference.type).to.equal("varchar")
-                    expect(reference.length).to.equal("36")
-                } else if (dataSource.options.type === "mariadb") {
-                    expect(reference.type).to.equal("uuid")
-                    expect(reference.length).to.equal("")
+                if (
+                    dataSource.options.type === "mysql" ||
+                    dataSource.options.type === "mariadb"
+                ) {
+                    // MariaDB has a native uuid type from 10.7 on
+                    if (
+                        dataSource.options.type === "mariadb" &&
+                        DriverUtils.isReleaseVersionOrGreater(
+                            dataSource.driver,
+                            "10.7",
+                        )
+                    ) {
+                        expect(reference.type).to.equal("uuid")
+                        expect(reference.length).to.equal("")
+                    } else {
+                        expect(reference.type).to.equal("varchar")
+                        expect(reference.length).to.equal("36")
+                    }
                 } else if (dataSource.options.type === "postgres") {
                     expect(reference.type).to.equal("uuid")
                     expect(reference.length).to.equal("")

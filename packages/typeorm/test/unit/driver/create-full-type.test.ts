@@ -12,7 +12,9 @@ import { SpannerDriver } from "../../../src/driver/spanner/SpannerDriver"
 import { AbstractSqliteDriver } from "../../../src/driver/sqlite-abstract/AbstractSqliteDriver"
 import { SqlServerDriver } from "../../../src/driver/sqlserver/SqlServerDriver"
 import type { ColumnType } from "../../../src/driver/types/ColumnTypes"
-import type { TableColumn } from "../../../src/schema-builder/table/TableColumn"
+import type { ColumnMetadata } from "../../../src/metadata/ColumnMetadata"
+import type { TableColumnOptions } from "../../../src/schema-builder/options/TableColumnOptions"
+import { TableColumn } from "../../../src/schema-builder/table/TableColumn"
 
 describe("driver > createFullType", () => {
     const build = (
@@ -26,7 +28,8 @@ describe("driver > createFullType", () => {
             ...properties,
         }) as Driver
 
-    const column = (options: Partial<TableColumn>) => options as TableColumn
+    const column = (options: Partial<TableColumnOptions>) =>
+        new TableColumn(options as TableColumnOptions)
 
     const drivers: {
         name: string
@@ -145,12 +148,25 @@ describe("driver > createFullType", () => {
                 ).to.equal(`${uppercaseType}(255)`)
             })
 
-            it("ignores a length carried by a type that accepts none", () => {
+            it("drops a metadata length on a type that accepts none", () => {
+                const length = driver.getColumnLength({
+                    type: unsupportedType,
+                    length: "36",
+                } as unknown as ColumnMetadata)
+
+                expect(
+                    driver.createFullType(
+                        column({ type: unsupportedType, length }),
+                    ),
+                ).to.equal(unsupportedType)
+            })
+
+            it("keeps the length of a hand-built TableColumn", () => {
                 expect(
                     driver.createFullType(
                         column({ type: unsupportedType, length: "36" }),
                     ),
-                ).to.equal(unsupportedType)
+                ).to.equal(`${unsupportedType}(36)`)
             })
 
             it("renders no length when none is set", () => {
@@ -186,13 +202,15 @@ describe("driver > createFullType", () => {
             uuidColumnTypeSuported: true,
         })
 
+        const length = driver.getColumnLength({
+            type: "uuid",
+            length: "36",
+            generationStrategy: "uuid",
+        } as unknown as ColumnMetadata)
+
         expect(
             driver.createFullType(
-                column({
-                    type: "uuid",
-                    length: "36",
-                    generationStrategy: "uuid",
-                }),
+                column({ type: "uuid", length, generationStrategy: "uuid" }),
             ),
         ).to.equal("uuid")
     })

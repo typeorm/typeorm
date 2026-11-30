@@ -1346,15 +1346,8 @@ export class PostgresDriver implements Driver {
      */
     createFullType(column: TableColumn): string {
         let type = column.type
-        const normalizedType = column.type.toLowerCase() as ColumnType
 
-        // a length is only rendered for the types that accept one, so a
-        // length carried by a type that takes none (uuid, for instance)
-        // cannot produce an unparsable type such as "uuid(36)"
-        if (
-            column.length &&
-            this.withLengthColumnTypes.indexOf(normalizedType) !== -1
-        ) {
+        if (column.length) {
             type += "(" + column.length + ")"
         } else if (
             column.precision !== null &&
