@@ -46,38 +46,36 @@ export class SubjectTopologicalSorter {
         const sortedSubjects: Subject[] = []
 
         // first if we sort for deletion all junction subjects
-        // junction subjects are subjects without entity and database entity set
         if (direction === "delete") {
             const junctionSubjects = this.subjects.filter(
-                (subject) => !subject.entity && !subject.databaseEntity,
+                (subject) => subject.metadata.isJunction,
             )
             sortedSubjects.push(...junctionSubjects)
             this.removeAlreadySorted(junctionSubjects)
         }
 
         // next we always insert entities with non-nullable relations, sort them first
-        const nonNullableDependencies = this.getNonNullableDependencies()
-        let sortedNonNullableEntityTargets = this.toposort(
-            nonNullableDependencies,
-        )
-        if (direction === "insert")
-            sortedNonNullableEntityTargets =
-                sortedNonNullableEntityTargets.reverse()
+        if (direction === "insert") {
+            const nonNullableDependencies = this.getNonNullableDependencies()
+            const sortedNonNullableEntityTargets = this.toposort(
+                nonNullableDependencies,
+            ).reverse()
 
-        // so we have a sorted entity targets
-        // go thought each of them and find all subjects with sorted entity target
-        // add those sorted targets and remove them from original array of targets
-        sortedNonNullableEntityTargets.forEach((sortedEntityTarget) => {
-            const entityTargetSubjects = this.subjects.filter(
-                (subject) =>
-                    subject.metadata.targetName === sortedEntityTarget ||
-                    subject.metadata.inheritanceTree.some(
-                        (s) => s.name === sortedEntityTarget,
-                    ),
-            )
-            sortedSubjects.push(...entityTargetSubjects)
-            this.removeAlreadySorted(entityTargetSubjects)
-        })
+            // so we have a sorted entity targets
+            // go thought each of them and find all subjects with sorted entity target
+            // add those sorted targets and remove them from original array of targets
+            sortedNonNullableEntityTargets.forEach((sortedEntityTarget) => {
+                const entityTargetSubjects = this.subjects.filter(
+                    (subject) =>
+                        subject.metadata.targetName === sortedEntityTarget ||
+                        subject.metadata.inheritanceTree.some(
+                            (s) => s.name === sortedEntityTarget,
+                        ),
+                )
+                sortedSubjects.push(...entityTargetSubjects)
+                this.removeAlreadySorted(entityTargetSubjects)
+            })
+        }
 
         // next sort all other entities
         // same process as in above but with other entities
@@ -88,7 +86,11 @@ export class SubjectTopologicalSorter {
 
         sortedOtherEntityTargets.forEach((sortedEntityTarget) => {
             const entityTargetSubjects = this.subjects.filter(
-                (subject) => subject.metadata.targetName === sortedEntityTarget,
+                (subject) =>
+                    subject.metadata.targetName === sortedEntityTarget ||
+                    subject.metadata.inheritanceTree.some(
+                        (s) => s.name === sortedEntityTarget,
+                    ),
             )
             sortedSubjects.push(...entityTargetSubjects)
             this.removeAlreadySorted(entityTargetSubjects)
