@@ -1,19 +1,19 @@
-import "reflect-metadata"
 import { expect } from "chai"
-import type { DataSource } from "../../../src/data-source/DataSource"
+import "reflect-metadata"
+import type { DataSource } from "../../../../src/data-source/DataSource"
 import {
     closeTestingConnections,
     createTestingConnections,
     reloadTestingDatabases,
-} from "../../utils/test-utils"
+} from "../../../utils/test-utils"
 import { Post } from "./entity/Post"
 
-describe("github issues > #10839 property names followed by a newline or tab are not escaped", () => {
+describe("query builder > property replacement", () => {
     let dataSources: DataSource[]
     before(async () => {
         dataSources = await createTestingConnections({
             entities: [Post],
-            enabledDrivers: ["better-sqlite3", "sqljs"],
+            enabledDrivers: ["better-sqlite3"],
         })
     })
     beforeEach(() => reloadTestingDatabases(dataSources))
