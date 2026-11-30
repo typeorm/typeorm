@@ -7,6 +7,7 @@ import {
 } from "../../../utils/test-utils"
 import { Item } from "./entity/Item"
 
+// https://github.com/typeorm/typeorm/issues/12741
 describe("schema builder > column length", () => {
     let dataSources: DataSource[]
 

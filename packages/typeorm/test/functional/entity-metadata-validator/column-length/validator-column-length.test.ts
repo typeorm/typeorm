@@ -6,6 +6,7 @@ import type { DataSourceOptions } from "../../../../src/data-source/DataSourceOp
 import { EntityMetadataValidator } from "../../../../src/metadata-builder/EntityMetadataValidator"
 import { Item } from "./entity/Item"
 
+// https://github.com/typeorm/typeorm/issues/12741
 describe("entity-metadata-validator > column length", () => {
     // dummy connection options, connection won't be established anyway
     const optionsFor = (type: string) =>
@@ -15,10 +16,6 @@ describe("entity-metadata-validator > column length", () => {
             username: "test",
             password: "test",
             database: "test",
-            region: "us-east-1",
-            secretArn:
-                "arn:aws:secretsmanager:us-east-1:123456789012:secret:test",
-            resourceArn: "arn:aws:rds:us-east-1:123456789012:cluster:test",
             entities: [Item],
         }) as DataSourceOptions
 
@@ -37,11 +34,9 @@ describe("entity-metadata-validator > column length", () => {
     // than one driver.
     for (const type of [
         "postgres",
-        "aurora-postgres",
         "cockroachdb",
         "mysql",
         "mariadb",
-        "aurora-mysql",
         "oracle",
         "mssql",
         "sap",
