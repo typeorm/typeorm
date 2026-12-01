@@ -333,8 +333,9 @@ describe("query builder > soft-delete", () => {
         Promise.all(
             dataSources.map(async (dataSource) => {
                 const repository = dataSource.getRepository(Document)
-                // Save individually: Spanner's ReturningResultsEntityUpdator unwraps
-                // bulk INSERT THEN RETURN rows twice, assigning the first row's id to all items.
+                // Save individually: Spanner's ReturningResultsEntityUpdator overwrites
+                // insertResult.raw with insertResult.raw[0] inside the per-entity map
+                // loop, assigning the first row's generated id to every bulk-saved item.
                 const deleted = await repository.save({ title: "deleted" })
                 const live1 = await repository.save({ title: "live-1" })
                 const live2 = await repository.save({ title: "live-2" })
