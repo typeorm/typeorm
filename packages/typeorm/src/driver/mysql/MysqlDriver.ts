@@ -878,7 +878,17 @@ export class MysqlDriver implements Driver {
      * @param column
      */
     getColumnLength(column: ColumnMetadata | TableColumn): string {
-        if (column.length) return column.length.toString()
+        // a length declared in entity metadata is dropped for a type that
+        // accepts none (#12741). A hand-built TableColumn, as a migration
+        // writes one, keeps its length as written.
+        const acceptsLength =
+            InstanceChecker.isTableColumn(column) ||
+            this.withLengthColumnTypes.includes(
+                this.normalizeType(
+                    column as ColumnMetadata,
+                ).toLowerCase() as ColumnType,
+            )
+        if (column.length && acceptsLength) return column.length.toString()
 
         /**
          * fix https://github.com/typeorm/typeorm/issues/1139
@@ -886,7 +896,8 @@ export class MysqlDriver implements Driver {
          */
         if (
             column.generationStrategy === "uuid" &&
-            !this.uuidColumnTypeSuported
+            !this.uuidColumnTypeSuported &&
+            acceptsLength
         )
             return "36"
 

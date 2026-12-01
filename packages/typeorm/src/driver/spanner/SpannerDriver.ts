@@ -23,6 +23,7 @@ import type { ReturningType } from "../types/ReturningType"
 import type { UpsertType } from "../types/UpsertType"
 import type { SpannerDataSourceOptions } from "./SpannerDataSourceOptions"
 import { SpannerQueryRunner } from "./SpannerQueryRunner"
+import { InstanceChecker } from "../../util/InstanceChecker"
 
 /**
  * Organizes communication with Spanner DBMS.
@@ -570,8 +571,18 @@ export class SpannerDriver implements Driver {
      * @param column
      */
     getColumnLength(column: ColumnMetadata | TableColumn): string {
-        if (column.length) return column.length.toString()
-        if (column.generationStrategy === "uuid") return "36"
+        // a length declared in entity metadata is dropped for a type that
+        // accepts none (#12741). A hand-built TableColumn, as a migration
+        // writes one, keeps its length as written.
+        const acceptsLength =
+            InstanceChecker.isTableColumn(column) ||
+            this.withLengthColumnTypes.includes(
+                this.normalizeType(
+                    column as ColumnMetadata,
+                ).toLowerCase() as ColumnType,
+            )
+        if (column.length && acceptsLength) return column.length.toString()
+        if (column.generationStrategy === "uuid" && acceptsLength) return "36"
 
         switch (column.type) {
             case String:

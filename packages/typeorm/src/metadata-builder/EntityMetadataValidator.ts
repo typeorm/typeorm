@@ -132,13 +132,7 @@ export class EntityMetadataValidator {
                             normalizedColumn,
                             driver.options.type,
                         )
-                    if (
-                        column.length &&
-                        !driver.withLengthColumnTypes.includes(normalizedColumn)
-                    )
-                        throw new TypeORMError(
-                            `Column ${column.propertyName} of Entity ${entityMetadata.name} does not support length property.`,
-                        )
+                    // an unsupported length is ignored by the driver, not rejected (#12741)
                     if (
                         column.type === "enum" &&
                         !column.enum &&
