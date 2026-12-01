@@ -76,16 +76,52 @@ export class PlainObjectToNewEntityTransformer {
                         relation.setEntityValue(entity, entityRelatedValue)
                     }
 
-                    objectRelatedValue.forEach((objectRelatedValueItem) => {
-                        // check if we have this item from the merging object in the original entity we merge into
-                        let objectRelatedValueEntity = (
-                            entityRelatedValue as any[]
-                        ).find((entityRelatedValueItem) => {
-                            return relation.inverseEntityMetadata.compareEntities(
-                                objectRelatedValueItem,
+                    const getRelatedValueId = (relatedValue: ObjectLiteral) =>
+                        ObjectUtils.isObject(relatedValue)
+                            ? relation.inverseEntityMetadata.getEntityIdMixedMap(
+                                  relatedValue,
+                              )
+                            : undefined
+                    const isScalarId = (id: unknown): id is string | number =>
+                        typeof id === "string" || typeof id === "number"
+
+                    const entityRelatedValuesById = new Map<
+                        string | number,
+                        ObjectLiteral
+                    >()
+                    const indexEntityRelatedValue = (
+                        entityRelatedValueItem: ObjectLiteral,
+                    ) => {
+                        const id = getRelatedValueId(entityRelatedValueItem)
+                        if (isScalarId(id) && !entityRelatedValuesById.has(id))
+                            entityRelatedValuesById.set(
+                                id,
                                 entityRelatedValueItem,
                             )
-                        })
+                    }
+                    entityRelatedValue.forEach(indexEntityRelatedValue)
+
+                    objectRelatedValue.forEach((objectRelatedValueItem) => {
+                        // check if we have this item from the merging object in the original entity we merge into
+                        const objectRelatedValueId = getRelatedValueId(
+                            objectRelatedValueItem,
+                        )
+                        let objectRelatedValueEntity
+                        if (isScalarId(objectRelatedValueId)) {
+                            objectRelatedValueEntity =
+                                entityRelatedValuesById.get(
+                                    objectRelatedValueId,
+                                )
+                        } else if (objectRelatedValueId !== undefined) {
+                            objectRelatedValueEntity = (
+                                entityRelatedValue as any[]
+                            ).find((entityRelatedValueItem) => {
+                                return relation.inverseEntityMetadata.compareEntities(
+                                    objectRelatedValueItem,
+                                    entityRelatedValueItem,
+                                )
+                            })
+                        }
 
                         const inverseEntityMetadata =
                             relation.inverseEntityMetadata.findInheritanceMetadata(
@@ -107,6 +143,7 @@ export class PlainObjectToNewEntityTransformer {
                             inverseEntityMetadata,
                             getLazyRelationsPromiseValue,
                         )
+                        indexEntityRelatedValue(objectRelatedValueEntity)
                     })
                 } else {
                     // if related object isn't an object (direct relation id for example)

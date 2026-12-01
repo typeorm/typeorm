@@ -1,4 +1,5 @@
 import "reflect-metadata"
+import sinon from "sinon"
 import { scheduler } from "timers/promises"
 import type { Repository } from "../../../../src"
 import { EntitySchema, Like, TypeORMError } from "../../../../src"
@@ -214,6 +215,26 @@ describe("repository > basic methods", () => {
                 ;(question.id as number).should.be.equal(3)
                 ;(question.title as string).should.be.equal("What is better?")
             }))
+
+        // https://github.com/typeorm/typeorm/issues/13136
+        it("should not compare every pair of to-many relation items", () =>
+            dataSources.forEach((dataSource) => {
+                const blogRepository = dataSource.getRepository(Blog)
+                const compareEntities = sinon.spy(
+                    dataSource.getMetadata(Category),
+                    "compareEntities",
+                )
+
+                const blog = blogRepository.create({
+                    categories: Array.from({ length: 100 }, (_, index) => ({
+                        id: index + 1,
+                    })),
+                })
+
+                compareEntities.restore()
+                blog.categories.length.should.be.equal(100)
+                compareEntities.called.should.be.false
+            }))
     })
 
     describe("createMany", function () {
@@ -383,6 +404,37 @@ describe("repository > basic methods", () => {
                     )
                 }),
             ))
+
+        // https://github.com/typeorm/typeorm/issues/13136
+        it("should merge to-many relation items by their ids", () =>
+            dataSources.forEach((dataSource) => {
+                const blogRepository = dataSource.getRepository(Blog)
+
+                const originalEntity = blogRepository.create({
+                    categories: [
+                        { id: 1, name: "first" },
+                        { id: 2, name: "second" },
+                    ],
+                })
+
+                const mergedBlog = blogRepository.merge(originalEntity, {
+                    categories: [
+                        { id: 2, name: "second updated" },
+                        { id: 3, name: "third" },
+                        { id: 3, name: "third updated" },
+                        { name: "without id" },
+                        { name: "without id" },
+                    ],
+                })
+
+                mergedBlog.categories.should.be.eql([
+                    { id: 1, name: "first" },
+                    { id: 2, name: "second updated" },
+                    { id: 3, name: "third updated" },
+                    { name: "without id" },
+                    { name: "without id" },
+                ])
+            }))
     })
 
     describe("save", function () {
