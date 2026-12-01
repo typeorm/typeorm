@@ -2,6 +2,8 @@ import { Entity } from "../../../../../src/decorator/entity/Entity"
 import { PrimaryGeneratedColumn } from "../../../../../src/decorator/columns/PrimaryGeneratedColumn"
 import { Column } from "../../../../../src/decorator/columns/Column"
 import { CreateDateColumn } from "../../../../../src/decorator/columns/CreateDateColumn"
+import { OneToMany } from "../../../../../src/decorator/relations/OneToMany"
+import { Comment } from "./Comment"
 
 @Entity({
     orderBy: {
@@ -26,4 +28,7 @@ export class Post {
 
     @CreateDateColumn({ name: "created_at" })
     createdAt: Date
+
+    @OneToMany(() => Comment, (comment) => comment.post)
+    comments: Comment[]
 }

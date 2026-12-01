@@ -3765,6 +3765,26 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         }
     }
 
+    protected findSelectAliasName(orderCriteria: string): string | undefined {
+        const { selects } = this.expressionMap
+        if (
+            selects.some(
+                (select) =>
+                    select.selection === orderCriteria ||
+                    select.aliasName === orderCriteria,
+            )
+        )
+            return orderCriteria
+
+        const unquoted = orderCriteria.replace(
+            /^(?:"(.*)"|`(.*)`|\[(.*)\])$/,
+            "$1$2$3",
+        )
+        return selects.some((select) => select.aliasName === unquoted)
+            ? unquoted
+            : undefined
+    }
+
     protected createOrderByCombinedWithSelectExpression(
         parentAlias: string,
     ): [string, OrderByCondition] {
@@ -3798,17 +3818,12 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                         )
                     )
                 } else {
-                    if (
-                        this.expressionMap.selects.find(
-                            (select) =>
-                                select.selection === orderCriteria ||
-                                select.aliasName === orderCriteria,
-                        )
-                    )
+                    const selectAlias = this.findSelectAliasName(orderCriteria)
+                    if (selectAlias)
                         return (
                             this.escape(parentAlias) +
                             "." +
-                            this.escape(orderCriteria)
+                            this.escape(selectAlias)
                         )
 
                     return ""
@@ -3840,17 +3855,12 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                         )
                 ] = orderBys[orderCriteria]
             } else {
-                if (
-                    this.expressionMap.selects.find(
-                        (select) =>
-                            select.selection === orderCriteria ||
-                            select.aliasName === orderCriteria,
-                    )
-                ) {
+                const selectAlias = this.findSelectAliasName(orderCriteria)
+                if (selectAlias) {
                     orderByObject[
                         this.escape(parentAlias) +
                             "." +
-                            this.escape(orderCriteria)
+                            this.escape(selectAlias)
                     ] = orderBys[orderCriteria]
                 } else {
                     orderByObject[orderCriteria] = orderBys[orderCriteria]

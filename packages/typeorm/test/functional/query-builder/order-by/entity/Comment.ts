@@ -13,10 +13,13 @@ export class Comment {
     @Column()
     text: string
 
+    @Column({ default: 0 })
+    score: number
+
     @Column({ name: "post_id" })
     postId: number
 
-    @ManyToOne(() => Post)
+    @ManyToOne(() => Post, (post) => post.comments)
     @JoinColumn({ name: "post_id" })
     post: Post
 }
