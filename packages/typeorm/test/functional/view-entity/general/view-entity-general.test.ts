@@ -143,4 +143,49 @@ describe("view entity > general", () => {
                 photoAlbums[0].albumName.should.be.equal("BOEING PHOTOS")
             }),
         ))
+
+    it("should paginate joined queries on view entities without primary columns", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const category1 = new Category()
+                category1.name = "Cars"
+                await dataSource.manager.save(category1)
+
+                const category2 = new Category()
+                category2.name = "Airplanes"
+                await dataSource.manager.save(category2)
+
+                const post1 = new Post()
+                post1.name = "About BMW"
+                post1.categoryId = category1.id
+                await dataSource.manager.save(post1)
+
+                const post2 = new Post()
+                post2.name = "About Boeing"
+                post2.categoryId = category2.id
+                await dataSource.manager.save(post2)
+
+                const [items, count] = await dataSource
+                    .createQueryBuilder(PostCategory, "pc")
+                    .leftJoin(Category, "cat", "cat.name = pc.categoryName")
+                    .orderBy("pc.id", "ASC")
+                    .take(1)
+                    .getManyAndCount()
+
+                expect(count).to.equal(2)
+                expect(items).to.have.length(1)
+                expect(items[0].name).to.equal("About BMW")
+
+                const secondPage = await dataSource
+                    .createQueryBuilder(PostCategory, "pc")
+                    .leftJoin(Category, "cat", "cat.name = pc.categoryName")
+                    .orderBy("pc.id", "ASC")
+                    .skip(1)
+                    .take(1)
+                    .getMany()
+
+                expect(secondPage).to.have.length(1)
+                expect(secondPage[0].name).to.equal("About Boeing")
+            }),
+        ))
 })
