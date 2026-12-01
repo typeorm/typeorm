@@ -333,11 +333,11 @@ describe("query builder > soft-delete", () => {
         Promise.all(
             dataSources.map(async (dataSource) => {
                 const repository = dataSource.getRepository(Document)
-                const [deleted, live1, live2] = await repository.save([
-                    { title: "deleted" },
-                    { title: "live-1" },
-                    { title: "live-2" },
-                ])
+                // Save individually: Spanner's ReturningResultsEntityUpdator unwraps
+                // bulk INSERT THEN RETURN rows twice, assigning the first row's id to all items.
+                const deleted = await repository.save({ title: "deleted" })
+                const live1 = await repository.save({ title: "live-1" })
+                const live2 = await repository.save({ title: "live-2" })
 
                 await repository.softDelete(deleted.id)
                 const deletedBefore = await repository.findOneOrFail({
@@ -419,11 +419,9 @@ describe("query builder > soft-delete", () => {
         Promise.all(
             dataSources.map(async (dataSource) => {
                 const repository = dataSource.getRepository(Document)
-                const [live, deleted1, deleted2] = await repository.save([
-                    { title: "live" },
-                    { title: "deleted-1" },
-                    { title: "deleted-2" },
-                ])
+                const live = await repository.save({ title: "live" })
+                const deleted1 = await repository.save({ title: "deleted-1" })
+                const deleted2 = await repository.save({ title: "deleted-2" })
 
                 await repository.softDelete([deleted1.id, deleted2.id])
 
@@ -483,10 +481,8 @@ describe("query builder > soft-delete", () => {
         Promise.all(
             dataSources.map(async (dataSource) => {
                 const repository = dataSource.getRepository(Document)
-                const [doc1, doc2] = await repository.save([
-                    { title: "first" },
-                    { title: "second" },
-                ])
+                const doc1 = await repository.save({ title: "first" })
+                const doc2 = await repository.save({ title: "second" })
 
                 const emptyCriteria = [{}, [], new Brackets(() => {})]
 
