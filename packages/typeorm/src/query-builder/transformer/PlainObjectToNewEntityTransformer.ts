@@ -82,9 +82,6 @@ export class PlainObjectToNewEntityTransformer {
                                   relatedValue,
                               )
                             : undefined
-                    const isScalarId = (id: unknown): id is string | number =>
-                        typeof id === "string" || typeof id === "number"
-
                     const entityRelatedValuesById = new Map<
                         string | number,
                         ObjectLiteral
@@ -93,11 +90,16 @@ export class PlainObjectToNewEntityTransformer {
                         entityRelatedValueItem: ObjectLiteral,
                     ) => {
                         const id = getRelatedValueId(entityRelatedValueItem)
-                        if (isScalarId(id) && !entityRelatedValuesById.has(id))
+                        if (
+                            (typeof id === "string" ||
+                                typeof id === "number") &&
+                            !entityRelatedValuesById.has(id)
+                        ) {
                             entityRelatedValuesById.set(
                                 id,
                                 entityRelatedValueItem,
                             )
+                        }
                     }
                     entityRelatedValue.forEach(indexEntityRelatedValue)
 
@@ -107,7 +109,10 @@ export class PlainObjectToNewEntityTransformer {
                             objectRelatedValueItem,
                         )
                         let objectRelatedValueEntity
-                        if (isScalarId(objectRelatedValueId)) {
+                        if (
+                            typeof objectRelatedValueId === "string" ||
+                            typeof objectRelatedValueId === "number"
+                        ) {
                             objectRelatedValueEntity =
                                 entityRelatedValuesById.get(
                                     objectRelatedValueId,
