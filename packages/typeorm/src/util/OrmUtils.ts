@@ -68,12 +68,12 @@ export class OrmUtils {
             let found: boolean
             if (typeof criteriaOrProperty === "function") {
                 const itemValue = criteriaOrProperty(item)
-                found = !!uniqueArray.find(
+                found = uniqueArray.some(
                     (uniqueItem) =>
                         criteriaOrProperty(uniqueItem) === itemValue,
                 )
             } else if (typeof criteriaOrProperty === "string") {
-                found = !!uniqueArray.find(
+                found = uniqueArray.some(
                     (uniqueItem) =>
                         uniqueItem[criteriaOrProperty] ===
                         item[criteriaOrProperty],
