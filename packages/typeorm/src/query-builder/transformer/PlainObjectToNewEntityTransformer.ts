@@ -1,6 +1,7 @@
 import type { EntityMetadata } from "../../metadata/EntityMetadata"
 import type { ObjectLiteral } from "../../common/ObjectLiteral"
 import { ObjectUtils } from "../../util/ObjectUtils"
+import { OrmUtils } from "../../util/OrmUtils"
 
 /**
  * Transforms plain old javascript object
@@ -76,16 +77,41 @@ export class PlainObjectToNewEntityTransformer {
                         relation.setEntityValue(entity, entityRelatedValue)
                     }
 
-                    objectRelatedValue.forEach((objectRelatedValueItem) => {
-                        // check if we have this item from the merging object in the original entity we merge into
-                        let objectRelatedValueEntity = (
-                            entityRelatedValue as any[]
-                        ).find((entityRelatedValueItem) => {
-                            return relation.inverseEntityMetadata.compareEntities(
-                                objectRelatedValueItem,
+                    // index the items the entity already has by their primary key,
+                    // so each item of the object is matched with a single lookup
+                    const entityRelatedValueByKey = new Map<
+                        string,
+                        ObjectLiteral
+                    >()
+                    const indexByKey = (
+                        entityRelatedValueItem: ObjectLiteral,
+                    ) => {
+                        const key = this.buildPrimaryKey(
+                            relation.inverseEntityMetadata,
+                            entityRelatedValueItem,
+                        )
+                        // the first item wins when several items share a key
+                        if (
+                            key !== undefined &&
+                            !entityRelatedValueByKey.has(key)
+                        )
+                            entityRelatedValueByKey.set(
+                                key,
                                 entityRelatedValueItem,
                             )
-                        })
+                    }
+                    entityRelatedValue.forEach(indexByKey)
+
+                    objectRelatedValue.forEach((objectRelatedValueItem) => {
+                        // check if we have this item from the merging object in the original entity we merge into
+                        const key = this.buildPrimaryKey(
+                            relation.inverseEntityMetadata,
+                            objectRelatedValueItem,
+                        )
+                        const existingEntity =
+                            key === undefined
+                                ? undefined
+                                : entityRelatedValueByKey.get(key)
 
                         const inverseEntityMetadata =
                             relation.inverseEntityMetadata.findInheritanceMetadata(
@@ -93,13 +119,13 @@ export class PlainObjectToNewEntityTransformer {
                             )
 
                         // if such item already exist then merge new data into it, if its not we create a new entity and merge it into the array
-                        if (!objectRelatedValueEntity) {
-                            objectRelatedValueEntity =
-                                inverseEntityMetadata.create(undefined, {
-                                    fromDeserializer: true,
-                                })
+                        const objectRelatedValueEntity =
+                            existingEntity ??
+                            inverseEntityMetadata.create(undefined, {
+                                fromDeserializer: true,
+                            })
+                        if (!existingEntity)
                             entityRelatedValue.push(objectRelatedValueEntity)
-                        }
 
                         this.groupAndTransform(
                             objectRelatedValueEntity,
@@ -107,6 +133,10 @@ export class PlainObjectToNewEntityTransformer {
                             inverseEntityMetadata,
                             getLazyRelationsPromiseValue,
                         )
+
+                        // a new entity has its primary key only after the transformation
+                        if (!existingEntity)
+                            indexByKey(objectRelatedValueEntity)
                     })
                 } else {
                     // if related object isn't an object (direct relation id for example)
@@ -143,5 +173,33 @@ export class PlainObjectToNewEntityTransformer {
                 }
             })
         }
+    }
+
+    /**
+     * Builds a lookup key from the primary column values of the given entity.
+     * Returns undefined if the entity cannot be identified: a primary column
+     * is not set, or all of them are null.
+     *
+     * @param metadata metadata of the entity
+     * @param entity entity or plain object to build the key for
+     * @returns the key, or undefined if the entity cannot be identified
+     */
+    private buildPrimaryKey(
+        metadata: EntityMetadata,
+        entity: ObjectLiteral,
+    ): string | undefined {
+        if (!ObjectUtils.isObject(entity)) return undefined
+
+        const keyValues: unknown[] = []
+        let hasValue = false
+        for (const primaryColumn of metadata.primaryColumns) {
+            const value = primaryColumn.getEntityValue(entity)
+            if (value === undefined) return undefined
+            if (value !== null) hasValue = true
+
+            keyValues.push(OrmUtils.serializeKeyValue(value))
+        }
+
+        return hasValue ? JSON.stringify(keyValues) : undefined
     }
 }
