@@ -121,6 +121,7 @@ export class EntitySchemaTransformer {
                     comment: regularColumn.comment,
                     default: regularColumn.default,
                     onUpdate: regularColumn.onUpdate,
+                    value: regularColumn.value,
                     precision: regularColumn.precision,
                     scale: regularColumn.scale,
                     unsigned: regularColumn.unsigned,

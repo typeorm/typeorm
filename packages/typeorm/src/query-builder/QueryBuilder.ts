@@ -25,6 +25,7 @@ import type { NotBrackets } from "./NotBrackets"
 import { EntityPropertyNotFoundError } from "../error/EntityPropertyNotFoundError"
 import type { ReturningType } from "../driver/types/ReturningType"
 import type { OracleDriver } from "../driver/oracle/OracleDriver"
+import type { SqlServerDriver } from "../driver/sqlserver/SqlServerDriver"
 import { InstanceChecker } from "../util/InstanceChecker"
 import { escapeRegExp } from "../util/escapeRegExp"
 
@@ -467,6 +468,35 @@ export abstract class QueryBuilder<Entity extends ObjectLiteral> {
         this.setParameter(parameterName, value)
 
         return `:${parameterName}`
+    }
+
+    /**
+     * Creates the expression a create or update date column is set to: a parameter
+     * holding the value the column generates in the application, or the given SQL expression.
+     *
+     * @param column
+     * @param expression
+     */
+    protected createDateValueExpression(
+        column: ColumnMetadata,
+        expression: string,
+    ): string {
+        if (!column.value) return expression
+
+        let value = this.dataSource.driver.preparePersistentValue(
+            column.value(),
+            column,
+        )
+
+        // support for SQL expressions, e.g. a date literal on oracle
+        if (typeof value === "function") return value()
+
+        if (this.dataSource.driver.options.type === "mssql")
+            value = (
+                this.dataSource.driver as SqlServerDriver
+            ).parametrizeValue(column, value)
+
+        return this.createParameter(value)
     }
 
     /**

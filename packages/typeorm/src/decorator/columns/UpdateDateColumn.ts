@@ -1,6 +1,6 @@
 import { getMetadataArgsStorage } from "../../globals"
 import type { ColumnMetadataArgs } from "../../metadata-args/ColumnMetadataArgs"
-import type { ColumnOptions } from "../options/ColumnOptions"
+import type { DateColumnOptions } from "../options/DateColumnOptions"
 
 /**
  * This column will store an update date of the updated object.
@@ -8,7 +8,9 @@ import type { ColumnOptions } from "../options/ColumnOptions"
  *
  * @param options
  */
-export function UpdateDateColumn(options?: ColumnOptions): PropertyDecorator {
+export function UpdateDateColumn(
+    options?: DateColumnOptions,
+): PropertyDecorator {
     return function (object: Object, propertyName: string) {
         getMetadataArgsStorage().columns.push({
             target: object.constructor,

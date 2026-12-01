@@ -80,6 +80,16 @@ export class EntityMetadataValidator {
             }
         }
 
+        // a generated value replaces the database clock of create and update dates only
+        const valueColumn = entityMetadata.columns.find(
+            (column) =>
+                column.value && !column.isCreateDate && !column.isUpdateDate,
+        )
+        if (valueColumn)
+            throw new TypeORMError(
+                `Column ${entityMetadata.name}.${valueColumn.propertyPath} defines "value", which is supported only by create and update date columns.`,
+            )
+
         // validate if table is using inheritance it has a discriminator
         // also validate if discriminator values are not empty and not repeated
         if (

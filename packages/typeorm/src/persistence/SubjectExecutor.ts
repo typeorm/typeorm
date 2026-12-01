@@ -16,6 +16,7 @@ import { OrmUtils } from "../util/OrmUtils"
 import type { UpdateResult } from "../query-builder/result/UpdateResult"
 import { ObjectUtils } from "../util/ObjectUtils"
 import { InstanceChecker } from "../util/InstanceChecker"
+import type { ColumnMetadata } from "../metadata/ColumnMetadata"
 
 /**
  * Executes all database operations (inserts, updated, deletes) that must be executed
@@ -369,13 +370,17 @@ export class SubjectExecutor {
                     if (subject.metadata.createDateColumn && subject.entity) {
                         subject.entity[
                             subject.metadata.createDateColumn.databaseName
-                        ] = new Date()
+                        ] = this.createDateValue(
+                            subject.metadata.createDateColumn,
+                        )
                     }
 
                     if (subject.metadata.updateDateColumn && subject.entity) {
                         subject.entity[
                             subject.metadata.updateDateColumn.databaseName
-                        ] = new Date()
+                        ] = this.createDateValue(
+                            subject.metadata.updateDateColumn,
+                        )
                     }
 
                     subject.createValueSetAndPopChangeMap()
@@ -541,7 +546,7 @@ export class SubjectExecutor {
                 if (subject.metadata.updateDateColumn?.propertyName) {
                     partialEntity[
                         subject.metadata.updateDateColumn.propertyName
-                    ] = new Date()
+                    ] = this.createDateValue(subject.metadata.updateDateColumn)
                 }
 
                 const manager = this.queryRunner.manager as MongoEntityManager
@@ -754,7 +759,7 @@ export class SubjectExecutor {
                 if (subject.metadata.updateDateColumn?.propertyName) {
                     partialEntity[
                         subject.metadata.updateDateColumn.propertyName
-                    ] = new Date()
+                    ] = this.createDateValue(subject.metadata.updateDateColumn)
                 }
 
                 if (subject.metadata.deleteDateColumn?.propertyName) {
@@ -865,7 +870,7 @@ export class SubjectExecutor {
                 if (subject.metadata.updateDateColumn?.propertyName) {
                     partialEntity[
                         subject.metadata.updateDateColumn.propertyName
-                    ] = new Date()
+                    ] = this.createDateValue(subject.metadata.updateDateColumn)
                 }
 
                 if (subject.metadata.deleteDateColumn?.propertyName) {
@@ -1126,5 +1131,15 @@ export class SubjectExecutor {
         })
 
         return [group, keys]
+    }
+
+    /**
+     * Creates the value MongoDB stores for a create or update date column:
+     * the value the column generates in the application, or the current date.
+     *
+     * @param column
+     */
+    protected createDateValue(column: ColumnMetadata): unknown {
+        return column.value ? column.value() : new Date()
     }
 }
