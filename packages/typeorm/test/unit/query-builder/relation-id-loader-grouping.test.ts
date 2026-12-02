@@ -160,6 +160,36 @@ describe("RelationIdLoader > loadManyToManyRelationIdsAndGroup", () => {
         expect(groups[5].related).to.deep.equal([bookCustom])
     })
 
+    it("should match binary IDs by bytes even when they override toHex", async () => {
+        class BinaryId extends Uint8Array {
+            toHex() {
+                return "custom"
+            }
+        }
+
+        const dataSource = await createOneToManyDataSource()
+        const relation = dataSource
+            .getMetadata("Author")
+            .findRelationWithPropertyPath("books")!
+        const loader = new RelationIdLoader(dataSource)
+        const authors = [{ id: new BinaryId([1]) }, { id: new BinaryId([2]) }]
+        const books = [{ id: new BinaryId([3]) }, { id: new BinaryId([4]) }]
+        sinon.stub(loader, "load").resolves([
+            { Author_id: Buffer.from([1]), Book_books_id: Buffer.from([3]) },
+            { Author_id: Buffer.from([2]), Book_books_id: Buffer.from([4]) },
+        ])
+
+        const groups = await loader.loadManyToManyRelationIdsAndGroup(
+            relation,
+            authors,
+            books,
+        )
+        expect(groups.map((group) => group.related)).to.deep.equal([
+            [books[0]],
+            [books[1]],
+        ])
+    })
+
     it("should use binary IDs' custom equality when the raw column is a string", async () => {
         class BinaryId extends Uint8Array {
             equals(other: unknown) {

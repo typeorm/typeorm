@@ -44,8 +44,11 @@ const HEX_LOOKUP_TABLE = Array.from({ length: 256 }, (_, i) =>
     i.toString(16).padStart(2, "0"),
 )
 export const uint8ArrayToHex = (value: Uint8Array): string => {
-    if (typeof (value as any).toHex === "function") {
-        return (value as any).toHex()
+    if (
+        "toHex" in Uint8Array.prototype &&
+        typeof Uint8Array.prototype.toHex === "function"
+    ) {
+        return Uint8Array.prototype.toHex.call(value)
     }
 
     let hex = ""
