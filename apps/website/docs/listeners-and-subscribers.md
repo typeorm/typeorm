@@ -7,6 +7,8 @@ You must mark those methods with special decorators depending on what event you 
 
 **Note:** Do not make any database calls within a listener, opt for [subscribers](#what-is-a-subscriber) instead.
 
+Listeners run on instances of the entity class. `Repository.save()` turns a plain object into one (with `repository.create()`) before saving it, then copies the saved values back onto the object you passed; `EntityManager.save()` and the query builder save what they are given, so a plain object passed to them skips the entity's listeners.
+
 ### `@AfterLoad`
 
 You can define a method with any name in entity and mark it with `@AfterLoad`
