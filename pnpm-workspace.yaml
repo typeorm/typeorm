@@ -1,7 +1,7 @@
 packages:
+    - "apps/*"
     - "docs"
     - "packages/*"
-    - "playground"
 allowBuilds:
     "@sap/hana-client": false
     better-sqlite3: false
