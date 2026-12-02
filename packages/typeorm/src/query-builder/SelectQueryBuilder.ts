@@ -4246,20 +4246,32 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                 throw new EntityPropertyNotFoundError(propertyPath, metadata)
 
             if (column) {
-                let direction =
-                    typeof order[key] === "object"
-                        ? (order[key] as any).direction
-                        : order[key]
+                const isObject =
+                    typeof order[key] === "object" && order[key] !== null
+                let direction = isObject
+                    ? (order[key] as any).direction
+                    : order[key]
+                let nulls = isObject ? (order[key] as any).nulls : undefined
+                if (
+                    direction !== undefined &&
+                    !["ASC", "DESC", "asc", "desc", 1, -1].includes(direction)
+                )
+                    throw new TypeORMError(
+                        `Invalid order direction "${direction}" for "${propertyPath}". Allowed values: ASC, DESC, asc, desc, 1, -1.`,
+                    )
+                if (
+                    nulls !== undefined &&
+                    !["first", "last"].includes(String(nulls).toLowerCase())
+                )
+                    throw new TypeORMError(
+                        `Invalid nulls option "${nulls}" for "${propertyPath}". Allowed values: first, last.`,
+                    )
                 direction =
                     direction === "DESC" ||
                     direction === "desc" ||
                     direction === -1
                         ? "DESC"
                         : "ASC"
-                let nulls =
-                    typeof order[key] === "object"
-                        ? (order[key] as any).nulls
-                        : undefined
                 nulls =
                     nulls?.toLowerCase() === "first"
                         ? "NULLS FIRST"
