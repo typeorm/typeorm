@@ -6,7 +6,11 @@ import type { SelectQueryBuilder } from "./SelectQueryBuilder"
 import { DriverUtils } from "../driver/DriverUtils"
 import { TypeORMError } from "../error/TypeORMError"
 import type { QueryRunner } from "../query-runner/QueryRunner"
-import { isUint8Array, uint8ArrayToHex } from "../util/Uint8ArrayUtils"
+import {
+    hasCustomBufferEquals,
+    isUint8Array,
+    uint8ArrayToHex,
+} from "../util/Uint8ArrayUtils"
 
 /**
  * Loads relation ids for the given entities.
@@ -190,7 +194,9 @@ export class RelationIdLoader {
                     "equals" in value &&
                     typeof value.equals === "function"
                 ) {
-                    // Binary values compare by bytes only when both sides are binary.
+                    // Buffer-to-Buffer comparisons delegate to the entity's equals().
+                    if (hasCustomBufferEquals(value)) return null
+                    // Other binary IDs with equals() compare by bytes only against binary rows.
                     const alias = aliases[i]
                     let allBinary = binaryAliases.get(alias)
                     if (allBinary === undefined) {

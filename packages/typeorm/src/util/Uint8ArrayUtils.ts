@@ -3,6 +3,9 @@ const isBuffer = (
 ): value is Uint8Array & { equals(other: Uint8Array): boolean } =>
     typeof Buffer !== "undefined" && Buffer.isBuffer(value)
 
+export const hasCustomBufferEquals = (value: Uint8Array): boolean =>
+    isBuffer(value) && value.equals !== Buffer.prototype.equals
+
 export const isUint8Array = (value: unknown): value is Uint8Array => {
     if (value instanceof Uint8Array) {
         return true

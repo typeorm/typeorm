@@ -190,6 +190,32 @@ describe("RelationIdLoader > loadManyToManyRelationIdsAndGroup", () => {
         ])
     })
 
+    it("should use the entity Buffer's overridden equality when matching raw Buffers", async () => {
+        const dataSource = await createOneToManyDataSource()
+        const relation = dataSource
+            .getMetadata("Author")
+            .findRelationWithPropertyPath("books")!
+        const loader = new RelationIdLoader(dataSource)
+        const author = { id: Buffer.from([1]) }
+        const book = { id: Buffer.from([2]) }
+        sinon.stub(author.id, "equals").callsFake((other) => other[0] === 3)
+        sinon.stub(book.id, "equals").callsFake((other) => other[0] === 4)
+        const rawAuthorId = Buffer.from([3])
+        const rawBookId = Buffer.from([4])
+        sinon.stub(rawAuthorId, "equals").throws("Unexpected raw ID comparison")
+        sinon.stub(rawBookId, "equals").throws("Unexpected raw ID comparison")
+        sinon
+            .stub(loader, "load")
+            .resolves([{ Author_id: rawAuthorId, Book_books_id: rawBookId }])
+
+        const groups = await loader.loadManyToManyRelationIdsAndGroup(
+            relation,
+            author,
+            book,
+        )
+        expect(groups[0].related).to.deep.equal([book])
+    })
+
     it("should use binary IDs' custom equality when the raw column is a string", async () => {
         class BinaryId extends Uint8Array {
             equals(other: unknown) {
