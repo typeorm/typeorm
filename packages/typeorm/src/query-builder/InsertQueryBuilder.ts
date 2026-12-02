@@ -650,8 +650,11 @@ export class InsertQueryBuilder<
                                         (column) =>
                                             column.isVersion &&
                                             column.isUpdate !== false &&
-                                            !conflict?.includes(
-                                                column.databaseName,
+                                            !(
+                                                Array.isArray(conflict) &&
+                                                conflict.includes(
+                                                    column.databaseName,
+                                                )
                                             ) &&
                                             !overwrite?.includes(
                                                 column.databaseName,

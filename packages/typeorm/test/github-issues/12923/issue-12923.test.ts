@@ -146,6 +146,28 @@ describe("github issues > #12923 @VersionColumn is not auto-incremented during R
         })
     })
 
+    it("should increment version when conflict is a constraint name containing the version column name", () => {
+        dataSources.forEach((dataSource) => {
+            const repository = dataSource.getRepository(User)
+
+            const query = repository
+                .createQueryBuilder()
+                .insert()
+                .values({
+                    externalId: "user_99",
+                    firstName: "Alice",
+                })
+                .orUpdate(["first_name"], "uq_user_version")
+
+            const sql = query.getSql()
+
+            if (dataSource.driver.options.type === "postgres") {
+                expect(sql).to.include('ON CONSTRAINT "uq_user_version"')
+                expect(sql).to.include('"version" = "User"."version" + 1')
+            }
+        })
+    })
+
     it("should auto-increment version column when upsert updates an existing record", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
