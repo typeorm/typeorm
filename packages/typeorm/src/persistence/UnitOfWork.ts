@@ -1,27 +1,37 @@
+import type { EntityTarget } from "../common/EntityTarget"
 import type { ObjectLiteral } from "../common/ObjectLiteral"
 import type { DataSource } from "../data-source/DataSource"
 import { CannotDetermineEntityError } from "../error/CannotDetermineEntityError"
 import { MustBeEntityError } from "../error/MustBeEntityError"
 import { QueryRunnerProviderAlreadyReleasedError } from "../error/QueryRunnerProviderAlreadyReleasedError"
+import { TypeORMError } from "../error/TypeORMError"
+import type { ColumnMetadata } from "../metadata/ColumnMetadata"
 import type { QueryRunner } from "../query-runner/QueryRunner"
 import type { RemoveOptions } from "../repository/RemoveOptions"
 import type { SaveOptions } from "../repository/SaveOptions"
+import { InstanceChecker } from "../util/InstanceChecker"
 import { OrmUtils } from "../util/OrmUtils"
 import { Subject } from "./Subject"
 import { SubjectDatabaseEntityLoader } from "./SubjectDatabaseEntityLoader"
 import { SubjectExecutor } from "./SubjectExecutor"
+import { SubjectTopologicalSorter } from "./SubjectTopologicalSorter"
 import { CascadesSubjectBuilder } from "./subject-builder/CascadesSubjectBuilder"
 import { ManyToManySubjectBuilder } from "./subject-builder/ManyToManySubjectBuilder"
 import { OneToManySubjectBuilder } from "./subject-builder/OneToManySubjectBuilder"
 import { OneToOneInverseSideSubjectBuilder } from "./subject-builder/OneToOneInverseSideSubjectBuilder"
+
+interface StagedOperation {
+    mode: "save" | "remove"
+    target?: Function | string
+}
 
 /**
  * Stages entity persistence and removal operations in memory and executes them
  * together in a single transaction when {@link flush} is called.
  */
 export class UnitOfWork {
-    protected persistedEntities = new Set<ObjectLiteral>()
-    protected removedEntities = new Set<ObjectLiteral>()
+    protected stagedOperations = new Map<ObjectLiteral, StagedOperation>()
+    protected isFlushing = false
 
     constructor(
         protected dataSource: DataSource,
@@ -32,59 +42,87 @@ export class UnitOfWork {
      * Stages an entity or array of entities to be inserted or updated on {@link flush}.
      * If an entity was previously staged for removal, it is moved to persistence.
      *
-     * @param entity
+     * @param entity Entity or entities to persist
      * @returns this UnitOfWork instance for chaining
      */
-    persist<Entity extends ObjectLiteral>(entity: Entity | Entity[]): this {
-        const entities = Array.isArray(entity) ? entity : [entity]
-        for (const item of entities) {
-            if (!item || typeof item !== "object") {
-                throw new MustBeEntityError("save", item)
-            }
-            this.removedEntities.delete(item)
-            this.persistedEntities.add(item)
-        }
-        return this
+    persist<Entity extends ObjectLiteral>(entity: Entity | Entity[]): this
+
+    /**
+     * Stages an entity or array of entities of the given target to be inserted or updated on {@link flush}.
+     *
+     * @param target Entity target (class, EntitySchema, or name)
+     * @param entity Entity or entities to persist
+     * @returns this UnitOfWork instance for chaining
+     */
+    persist<Entity extends ObjectLiteral>(
+        target: EntityTarget<Entity>,
+        entity: Entity | Entity[],
+    ): this
+
+    persist<Entity extends ObjectLiteral>(
+        targetOrEntity: EntityTarget<Entity> | Entity | Entity[],
+        maybeEntity?: Entity | Entity[],
+    ): this {
+        return this.stage(
+            "save",
+            arguments.length > 1,
+            targetOrEntity,
+            maybeEntity,
+        )
     }
 
     /**
      * Stages an entity or array of entities to be removed on {@link flush}.
      * If an entity was previously staged for persistence, it is moved to removal.
      *
-     * @param entity
+     * @param entity Entity or entities to remove
      * @returns this UnitOfWork instance for chaining
      */
-    remove<Entity extends ObjectLiteral>(entity: Entity | Entity[]): this {
-        const entities = Array.isArray(entity) ? entity : [entity]
-        for (const item of entities) {
-            if (!item || typeof item !== "object") {
-                throw new MustBeEntityError("remove", item)
-            }
-            this.persistedEntities.delete(item)
-            this.removedEntities.add(item)
-        }
-        return this
+    remove<Entity extends ObjectLiteral>(entity: Entity | Entity[]): this
+
+    /**
+     * Stages an entity or array of entities of the given target to be removed on {@link flush}.
+     *
+     * @param target Entity target (class, EntitySchema, or name)
+     * @param entity Entity or entities to remove
+     * @returns this UnitOfWork instance for chaining
+     */
+    remove<Entity extends ObjectLiteral>(
+        target: EntityTarget<Entity>,
+        entity: Entity | Entity[],
+    ): this
+
+    remove<Entity extends ObjectLiteral>(
+        targetOrEntity: EntityTarget<Entity> | Entity | Entity[],
+        maybeEntity?: Entity | Entity[],
+    ): this {
+        return this.stage(
+            "remove",
+            arguments.length > 1,
+            targetOrEntity,
+            maybeEntity,
+        )
     }
 
     /**
      * Discards all staged persistence and removal operations without writing to the database.
      */
     clear(): void {
-        this.persistedEntities.clear()
-        this.removedEntities.clear()
+        this.stagedOperations.clear()
     }
 
     /**
      * Executes all staged operations in a single transaction.
-     * Pending operations are only cleared after the flush succeeds.
+     * Only operations from the flushed snapshot are cleared after a successful flush.
      *
-     * @param options
+     * @param options Persistence options (chunk, transaction, listeners, data)
      */
     async flush(options?: SaveOptions & RemoveOptions): Promise<void> {
-        if (
-            this.persistedEntities.size === 0 &&
-            this.removedEntities.size === 0
-        ) {
+        if (this.isFlushing) {
+            throw new TypeORMError("UnitOfWork is already flushing.")
+        }
+
+        if (this.stagedOperations.size === 0) {
             return
         }
 
@@ -92,12 +130,12 @@ export class UnitOfWork {
             throw new QueryRunnerProviderAlreadyReleasedError()
         }
 
+        this.isFlushing = true
+
         // Ensure all properties of lazily loaded relations are resolved.
         await Promise.resolve()
 
-        const persisted = Array.from(this.persistedEntities)
-        const removed = Array.from(this.removedEntities)
-
+        const snapshot = Array.from(this.stagedOperations.entries())
         const queryRunner =
             this.queryRunner ?? this.dataSource.createQueryRunner()
 
@@ -106,12 +144,30 @@ export class UnitOfWork {
             queryRunner.data = options.data
         }
 
+        const removedPrimaryKeySnapshots = new Map<
+            ObjectLiteral,
+            { column: ColumnMetadata; value: unknown }[]
+        >()
+
         try {
+            const subjects = await this.buildSubjects(queryRunner, snapshot)
+
+            for (const subject of subjects) {
+                if (subject.mustBeRemoved && subject.entity) {
+                    removedPrimaryKeySnapshots.set(
+                        subject.entity,
+                        subject.metadata.primaryColumns.map((column) => ({
+                            column,
+                            value: column.getEntityValue(subject.entity!),
+                        })),
+                    )
+                }
+            }
+
             const chunkSize = options?.chunk ?? 0
-            const executors = await this.buildExecutors(
+            const executors = this.buildExecutors(
                 queryRunner,
-                persisted,
-                removed,
+                subjects,
                 chunkSize,
                 options,
             )
@@ -121,7 +177,7 @@ export class UnitOfWork {
             )
 
             if (executorsWithOperations.length === 0) {
-                this.clear()
+                this.clearSnapshot(snapshot)
                 return
             }
 
@@ -145,7 +201,7 @@ export class UnitOfWork {
                     await queryRunner.commitTransaction()
                 }
 
-                this.clear()
+                this.clearSnapshot(snapshot)
             } catch (error) {
                 if (isTransactionStartedByUs) {
                     try {
@@ -154,9 +210,18 @@ export class UnitOfWork {
                         // Preserve the original error.
                     }
                 }
+
+                // Restore primary keys cleared by SubjectExecutor before failure so retries succeed.
+                for (const [entity, columns] of removedPrimaryKeySnapshots) {
+                    for (const { column, value } of columns) {
+                        column.setEntityValue(entity, value)
+                    }
+                }
+
                 throw error
             }
         } finally {
+            this.isFlushing = false
             queryRunner.data = oldQueryRunnerData
 
             if (!this.queryRunner) {
@@ -165,102 +230,84 @@ export class UnitOfWork {
         }
     }
 
-    protected async buildExecutors(
-        queryRunner: QueryRunner,
-        persisted: ObjectLiteral[],
-        removed: ObjectLiteral[],
-        chunkSize: number,
-        options?: SaveOptions & RemoveOptions,
-    ): Promise<SubjectExecutor[]> {
-        if (chunkSize <= 0) {
-            return [
-                await this.buildExecutor(
-                    queryRunner,
-                    persisted,
-                    removed,
-                    options,
-                ),
-            ]
+    protected stage<Entity extends ObjectLiteral>(
+        mode: "save" | "remove",
+        hasTargetArg: boolean,
+        targetOrEntity: EntityTarget<Entity> | Entity | Entity[],
+        maybeEntity?: Entity | Entity[],
+    ): this {
+        let target =
+            hasTargetArg &&
+            (typeof targetOrEntity === "function" ||
+                InstanceChecker.isEntitySchema(targetOrEntity) ||
+                typeof targetOrEntity === "string")
+                ? (targetOrEntity as Function | string)
+                : undefined
+
+        const entity = target
+            ? (maybeEntity as Entity | Entity[])
+            : (targetOrEntity as Entity | Entity[])
+
+        if (InstanceChecker.isEntitySchema(target)) {
+            target = target.options.name
         }
 
-        const saveChunks =
-            persisted.length > 0 ? OrmUtils.chunk(persisted, chunkSize) : []
-        const removeChunks =
-            removed.length > 0 ? OrmUtils.chunk(removed, chunkSize) : []
-
-        const batches: { save: ObjectLiteral[]; remove: ObjectLiteral[] }[] = []
-        const maxChunks = Math.max(saveChunks.length, removeChunks.length)
-        for (let i = 0; i < maxChunks; i++) {
-            batches.push({
-                save: saveChunks[i] ?? [],
-                remove: removeChunks[i] ?? [],
-            })
-        }
-
-        const driverType = this.dataSource.options.type
-        if (driverType === "postgres" || driverType === "cockroachdb") {
-            const executors: SubjectExecutor[] = []
-            for (const batch of batches) {
-                executors.push(
-                    await this.buildExecutor(
-                        queryRunner,
-                        batch.save,
-                        batch.remove,
-                        options,
-                    ),
-                )
+        const entities = Array.isArray(entity) ? entity : [entity]
+        for (const item of entities) {
+            if (!item || typeof item !== "object") {
+                throw new MustBeEntityError(mode, item)
             }
-            return executors
+            this.stagedOperations.set(item, { mode, target })
         }
-
-        return Promise.all(
-            batches.map((batch) =>
-                this.buildExecutor(
-                    queryRunner,
-                    batch.save,
-                    batch.remove,
-                    options,
-                ),
-            ),
-        )
+        return this
     }
 
-    protected async buildExecutor(
+    protected clearSnapshot(
+        snapshot: [ObjectLiteral, StagedOperation][],
+    ): void {
+        for (const [entity, op] of snapshot) {
+            if (this.stagedOperations.get(entity) === op) {
+                this.stagedOperations.delete(entity)
+            }
+        }
+    }
+
+    protected async buildSubjects(
         queryRunner: QueryRunner,
-        saveEntities: ObjectLiteral[],
-        removeEntities: ObjectLiteral[],
-        options?: SaveOptions & RemoveOptions,
-    ): Promise<SubjectExecutor> {
-        const saveSubjects: Subject[] = saveEntities.map((entity) => {
-            if (entity.constructor === Object) {
-                throw new CannotDetermineEntityError("save")
+        snapshot: [ObjectLiteral, StagedOperation][],
+    ): Promise<Subject[]> {
+        const saveSubjects: Subject[] = []
+        const removeSubjects: Subject[] = []
+
+        for (const [entity, { mode, target }] of snapshot) {
+            const entityTarget = target ?? entity.constructor
+            if (entityTarget === Object) {
+                throw new CannotDetermineEntityError(mode)
             }
+
             const metadata = this.dataSource
-                .getMetadata(entity.constructor)
+                .getMetadata(entityTarget)
                 .findInheritanceMetadata(entity)
 
-            return new Subject({
-                metadata,
-                entity,
-                canBeInserted: true,
-                canBeUpdated: true,
-            })
-        })
-
-        const removeSubjects: Subject[] = removeEntities.map((entity) => {
-            if (entity.constructor === Object) {
-                throw new CannotDetermineEntityError("remove")
+            if (mode === "save") {
+                saveSubjects.push(
+                    new Subject({
+                        metadata,
+                        entity,
+                        canBeInserted: true,
+                        canBeUpdated: true,
+                    }),
+                )
+            } else {
+                removeSubjects.push(
+                    new Subject({
+                        metadata,
+                        entity,
+                        mustBeRemoved: true,
+                    }),
+                )
             }
-            const metadata = this.dataSource
-                .getMetadata(entity.constructor)
-                .findInheritanceMetadata(entity)
-
-            return new Subject({
-                metadata,
-                entity,
-                mustBeRemoved: true,
-            })
-        })
+        }
 
         const subjects: Subject[] = [...saveSubjects, ...removeSubjects]
 
@@ -272,14 +319,15 @@ export class UnitOfWork {
             cascadesSubjectBuilder.build(subject, "remove")
         })
 
+        // Any subject marked for removal must use the remove loader so many-to-many
+        // junction IDs are loaded even if a save cascade also touched it.
         const subjectsForSave = subjects.filter(
-            (subject) => subject.canBeInserted || subject.canBeUpdated,
+            (subject) =>
+                (subject.canBeInserted || subject.canBeUpdated) &&
+                !subject.mustBeRemoved,
         )
         const subjectsForRemove = subjects.filter(
-            (subject) =>
-                subject.mustBeRemoved &&
-                !subject.canBeInserted &&
-                !subject.canBeUpdated,
+            (subject) => subject.mustBeRemoved,
         )
 
         if (subjectsForSave.length > 0) {
@@ -314,6 +362,48 @@ export class UnitOfWork {
             }
         })
 
-        return new SubjectExecutor(queryRunner, subjects, options)
+        return subjects
+    }
+
+    protected buildExecutors(
+        queryRunner: QueryRunner,
+        subjects: Subject[],
+        chunkSize: number,
+        options?: SaveOptions & RemoveOptions,
+    ): SubjectExecutor[] {
+        if (chunkSize <= 0 || subjects.length <= chunkSize) {
+            return [new SubjectExecutor(queryRunner, subjects, options)]
+        }
+
+        // Sort the full subject graph before chunking so cascades are deduplicated
+        // and parent/child FK ordering is preserved across chunks.
+        const insertCandidates = subjects.filter(
+            (subject) => subject.canBeInserted && !subject.mustBeRemoved,
+        )
+        const sortedInserts = new SubjectTopologicalSorter(
+            insertCandidates,
+        ).sort("insert")
+
+        const removeCandidates = subjects.filter(
+            (subject) => subject.mustBeRemoved,
+        )
+        const sortedRemoves = new SubjectTopologicalSorter(
+            removeCandidates,
+        ).sort("delete")
+
+        const handled = new Set<Subject>([...sortedInserts, ...sortedRemoves])
+        const remainingSubjects = subjects.filter(
+            (subject) => !handled.has(subject),
+        )
+
+        const orderedSubjects = [
+            ...sortedInserts,
+            ...remainingSubjects,
+            ...sortedRemoves,
+        ]
+
+        return OrmUtils.chunk(orderedSubjects, chunkSize).map(
+            (chunk) => new SubjectExecutor(queryRunner, chunk, options),
+        )
     }
 }
