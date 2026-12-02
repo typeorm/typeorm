@@ -4,6 +4,7 @@ import type { Repository } from "../repository/Repository"
 import type { EntitySubscriberInterface } from "../subscriber/EntitySubscriberInterface"
 import type { EntityTarget } from "../common/EntityTarget"
 import type { EntityManager } from "../entity-manager/EntityManager"
+import type { UnitOfWork } from "../persistence/UnitOfWork"
 import { DefaultNamingStrategy } from "../naming-strategy/DefaultNamingStrategy"
 import {
     CannotConnectAlreadyConnectedError,
@@ -672,6 +673,13 @@ export class DataSource {
      */
     createEntityManager(queryRunner?: QueryRunner): EntityManager {
         return new EntityManagerFactory().create(this, queryRunner)
+    }
+
+    /**
+     * Creates a new UnitOfWork for staging and flushing entity operations.
+     */
+    createUnitOfWork(): UnitOfWork {
+        return this.manager.createUnitOfWork()
     }
 
     // -------------------------------------------------------------------------

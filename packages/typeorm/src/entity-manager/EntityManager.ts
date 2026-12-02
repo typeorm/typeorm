@@ -18,6 +18,7 @@ import type { QueryRunner } from "../query-runner/QueryRunner"
 import type { SelectQueryBuilder } from "../query-builder/SelectQueryBuilder"
 import type { QueryDeepPartialEntity } from "../query-builder/QueryPartialEntity"
 import { EntityPersistExecutor } from "../persistence/EntityPersistExecutor"
+import { UnitOfWork } from "../persistence/UnitOfWork"
 import type { ObjectId } from "../driver/mongodb/typings"
 import type { InsertResult } from "../query-builder/result/InsertResult"
 import type { UpdateResult } from "../query-builder/result/UpdateResult"
@@ -1605,6 +1606,13 @@ export class EntityManager {
                 ...otherRepositoryProperties,
             },
         )
+    }
+
+    /**
+     * Creates a new UnitOfWork bound to this entity manager's DataSource and QueryRunner.
+     */
+    createUnitOfWork(): UnitOfWork {
+        return new UnitOfWork(this.dataSource, this.queryRunner)
     }
 
     /**
