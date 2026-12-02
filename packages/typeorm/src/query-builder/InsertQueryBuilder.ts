@@ -663,14 +663,19 @@ export class InsertQueryBuilder<
                                                 )
                                             ),
                                     )
-                                    .map(
-                                        (column) =>
-                                            `${this.escape(
-                                                column.databaseName,
-                                            )} = ${this.escape(
-                                                column.databaseName,
-                                            )} + 1`,
-                                    ),
+                                    .map((column) => {
+                                        const versionTarget =
+                                            DriverUtils.isPostgresFamily(
+                                                this.dataSource.driver,
+                                            )
+                                                ? tableOrAliasName
+                                                : tableName
+                                        return `${this.escape(
+                                            column.databaseName,
+                                        )} = ${versionTarget}.${this.escape(
+                                            column.databaseName,
+                                        )} + 1`
+                                    }),
                             )
                         }
 

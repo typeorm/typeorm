@@ -47,7 +47,7 @@ describe("github issues > #12923 @VersionColumn is not auto-incremented during R
             const sql = query.getSql()
 
             if (dataSource.driver.options.type === "postgres") {
-                expect(sql).to.include('"version" = "version" + 1')
+                expect(sql).to.include('"version" = "User"."version" + 1')
                 expect(sql).to.include('"first_name" = EXCLUDED."first_name"')
                 expect(sql).to.include('"updatedAt" = DEFAULT')
             }
@@ -70,7 +70,9 @@ describe("github issues > #12923 @VersionColumn is not auto-incremented during R
             const sql = query.getSql()
 
             if (dataSource.driver.options.type === "postgres") {
-                expect(sql).to.include('"v_count" = "v_count" + 1')
+                expect(sql).to.include(
+                    '"v_count" = "UserCustomVersion"."v_count" + 1',
+                )
                 expect(sql).to.include('"first_name" = EXCLUDED."first_name"')
                 expect(sql).to.include('"updatedAt" = DEFAULT')
             }
@@ -94,7 +96,7 @@ describe("github issues > #12923 @VersionColumn is not auto-incremented during R
 
             if (dataSource.driver.options.type === "postgres") {
                 expect(sql).to.include('"version" = EXCLUDED."version"')
-                expect(sql).to.not.include('"version" = "version" + 1')
+                expect(sql).to.not.include('"version" = "User"."version" + 1')
             }
         })
     })
@@ -115,7 +117,7 @@ describe("github issues > #12923 @VersionColumn is not auto-incremented during R
 
             if (dataSource.driver.options.type === "postgres") {
                 expect(sql).to.include("DO NOTHING")
-                expect(sql).to.not.include('"version" = "version" + 1')
+                expect(sql).to.not.include('"version" = "User"."version" + 1')
             }
         })
     })
@@ -137,7 +139,9 @@ describe("github issues > #12923 @VersionColumn is not auto-incremented during R
 
             if (dataSource.driver.options.type === "postgres") {
                 expect(sql).to.include('"first_name" = EXCLUDED."first_name"')
-                expect(sql).to.not.include('"version" = "version" + 1')
+                expect(sql).to.not.include(
+                    '"version" = "UserNonUpdatableVersion"."version" + 1',
+                )
             }
         })
     })
