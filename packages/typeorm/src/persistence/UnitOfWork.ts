@@ -144,7 +144,7 @@ export class UnitOfWork {
             queryRunner.data = options.data
         }
 
-        const removedPrimaryKeySnapshots = new Map<
+        const primaryKeySnapshots = new Map<
             ObjectLiteral,
             { column: ColumnMetadata; value: unknown }[]
         >()
@@ -153,8 +153,11 @@ export class UnitOfWork {
             const subjects = await this.buildSubjects(queryRunner, snapshot)
 
             for (const subject of subjects) {
-                if (subject.mustBeRemoved && subject.entity) {
-                    removedPrimaryKeySnapshots.set(
+                if (
+                    subject.entity &&
+                    !primaryKeySnapshots.has(subject.entity)
+                ) {
+                    primaryKeySnapshots.set(
                         subject.entity,
                         subject.metadata.primaryColumns.map((column) => ({
                             column,
@@ -209,12 +212,13 @@ export class UnitOfWork {
                     } catch {
                         // Preserve the original error.
                     }
-                }
 
-                // Restore primary keys cleared by SubjectExecutor before failure so retries succeed.
-                for (const [entity, columns] of removedPrimaryKeySnapshots) {
-                    for (const { column, value } of columns) {
-                        column.setEntityValue(entity, value)
+                    // Restore primary keys mutated by SubjectExecutor before rollback so retries
+                    // do not treat rolled-back inserts as updates or fail deletes.
+                    for (const [entity, columns] of primaryKeySnapshots) {
+                        for (const { column, value } of columns) {
+                            column.setEntityValue(entity, value)
+                        }
                     }
                 }
 

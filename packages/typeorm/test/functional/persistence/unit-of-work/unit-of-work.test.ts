@@ -448,6 +448,60 @@ describe("persistence > unit of work", function () {
             }),
         ))
 
+    it("should restore generated primary keys on rolled-back inserts so retry inserts rather than updates", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const stagedPost = new Post()
+                stagedPost.title = "Retried Insert"
+
+                let shouldFail = true
+                const subscriber: EntitySubscriberInterface<Post> = {
+                    listenTo: () => Post,
+                    afterInsert() {
+                        if (shouldFail) {
+                            shouldFail = false
+                            throw new Error("AfterInsert failure")
+                        }
+                    },
+                }
+                dataSource.subscribers.push(subscriber)
+
+                try {
+                    const uow = dataSource.createUnitOfWork()
+                    uow.persist(stagedPost)
+
+                    let err: unknown
+                    try {
+                        await uow.flush()
+                    } catch (e) {
+                        err = e
+                    }
+                    expect(err).to.exist
+                    expect(stagedPost.id).to.be.undefined
+
+                    // Another insert acquires id = 1 in the meantime
+                    const otherPost = new Post()
+                    otherPost.title = "Other Post"
+                    await dataSource.manager.save(otherPost)
+
+                    // Retrying uow.flush() should insert stagedPost as a new row, not overwrite otherPost
+                    await uow.flush()
+
+                    const posts = await dataSource.manager.find(Post, {
+                        order: { id: "ASC" },
+                    })
+                    expect(posts).to.have.lengthOf(2)
+                    expect(posts.map((p) => p.title)).to.deep.equal([
+                        "Other Post",
+                        "Retried Insert",
+                    ])
+                } finally {
+                    const idx = dataSource.subscribers.indexOf(subscriber)
+                    if (idx !== -1) dataSource.subscribers.splice(idx, 1)
+                }
+            }),
+        ))
+
     it("should deduplicate cascades and preserve FK order when chunked", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
