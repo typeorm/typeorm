@@ -2134,13 +2134,14 @@ export class SapQueryRunner extends BaseQueryRunner implements QueryRunner {
     async createPrimaryKey(
         tableOrName: Table | string,
         columnNames: string[],
+        constraintName?: string,
     ): Promise<void> {
         const table = InstanceChecker.isTable(tableOrName)
             ? tableOrName
             : await this.getCachedTable(tableOrName)
         const clonedTable = table.clone()
 
-        const up = this.createPrimaryKeySql(table, columnNames)
+        const up = this.createPrimaryKeySql(table, columnNames, constraintName)
 
         // mark columns as primary, because dropPrimaryKeySql build constraint name from table primary column names.
         clonedTable.columns.forEach((column) => {
@@ -2162,6 +2163,7 @@ export class SapQueryRunner extends BaseQueryRunner implements QueryRunner {
     async updatePrimaryKeys(
         tableOrName: Table | string,
         columns: TableColumn[],
+        constraintName?: string,
     ): Promise<void> {
         const table = InstanceChecker.isTable(tableOrName)
             ? tableOrName
@@ -2269,7 +2271,7 @@ export class SapQueryRunner extends BaseQueryRunner implements QueryRunner {
             })
 
         const pkName =
-            primaryColumns[0].primaryKeyConstraintName ??
+            primaryColumns[0]?.primaryKeyConstraintName ??
             this.dataSource.namingStrategy.primaryKeyName(
                 clonedTable,
                 columnNames,
@@ -2396,6 +2398,7 @@ export class SapQueryRunner extends BaseQueryRunner implements QueryRunner {
             this.createPrimaryKeySql(
                 table,
                 table.primaryColumns.map((column) => column.name),
+                constraintName,
             ),
         )
 
@@ -3689,7 +3692,6 @@ export class SapQueryRunner extends BaseQueryRunner implements QueryRunner {
     ): Query {
         const primaryKeyName =
             constraintName ??
-            table.primaryColumns[0].primaryKeyConstraintName ??
             this.dataSource.namingStrategy.primaryKeyName(table, columnNames)
         const columnNamesString = columnNames
             .map((columnName) => `"${columnName}"`)
@@ -3707,6 +3709,9 @@ export class SapQueryRunner extends BaseQueryRunner implements QueryRunner {
      * @param table
      */
     protected dropPrimaryKeySql(table: Table): Query {
+        if (!table.primaryColumns.length)
+            throw new TypeORMError(`Table ${table} has no primary keys.`)
+
         const columnNames = table.primaryColumns.map((column) => column.name)
         const primaryKeyName =
             table.primaryColumns[0].primaryKeyConstraintName ??
