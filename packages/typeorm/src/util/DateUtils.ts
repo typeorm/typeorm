@@ -72,6 +72,47 @@ export class DateUtils {
     }
 
     /**
+     * Formats a "date" value read from the database.
+     * Drivers parse a DATE into a Date at local midnight (the pg default) or,
+     * with a custom parser, at UTC midnight. Take the day from whichever
+     * midnight the value sits on, so it matches the stored day in any time zone.
+     * Other values fall back to the column's utc flag.
+     */
+    static hydratedDateToDateString(
+        value: string | Date,
+        options?: { utc?: boolean },
+    ): string {
+        if (value instanceof Date) {
+            if (this.isLocalMidnight(value)) {
+                return this.mixedDateToDateString(value, { utc: false })
+            }
+            if (this.isUtcMidnight(value)) {
+                return this.mixedDateToDateString(value, { utc: true })
+            }
+        }
+
+        return this.mixedDateToDateString(value, options)
+    }
+
+    private static isLocalMidnight(value: Date): boolean {
+        return (
+            value.getHours() === 0 &&
+            value.getMinutes() === 0 &&
+            value.getSeconds() === 0 &&
+            value.getMilliseconds() === 0
+        )
+    }
+
+    private static isUtcMidnight(value: Date): boolean {
+        return (
+            value.getUTCHours() === 0 &&
+            value.getUTCMinutes() === 0 &&
+            value.getUTCSeconds() === 0 &&
+            value.getUTCMilliseconds() === 0
+        )
+    }
+
+    /**
      * Converts given value into date object.
      *
      * @param mixedDate
