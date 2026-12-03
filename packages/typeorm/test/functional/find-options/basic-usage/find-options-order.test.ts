@@ -313,6 +313,99 @@ describe("find options > order", () => {
             }),
         ))
 
+    it("should throw on an invalid order direction", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                for (const direction of [
+                    "Desc",
+                    "descending",
+                    "DES",
+                    2,
+                    null,
+                ]) {
+                    await dataSource
+                        .getRepository(Post)
+                        .find({ order: { id: direction as any } })
+                        .should.be.rejectedWith(
+                            `Invalid order direction "${direction}" for "id"`,
+                        )
+                    await dataSource
+                        .getRepository(Post)
+                        .find({
+                            order: { id: { direction: direction as any } },
+                        })
+                        .should.be.rejectedWith(
+                            `Invalid order direction "${direction}" for "id"`,
+                        )
+                }
+            }),
+        ))
+
+    it("should throw on an invalid nulls option", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await dataSource
+                    .getRepository(Post)
+                    .find({
+                        order: {
+                            id: { direction: "asc", nulls: "weird" as any },
+                        },
+                    })
+                    .should.be.rejectedWith(
+                        'Invalid nulls option "weird" for "id"',
+                    )
+            }),
+        ))
+
+    it("should validate the order direction of relations", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await dataSource
+                    .getRepository(Post)
+                    .find({
+                        relations: { author: true },
+                        order: { author: { id: "sideways" as any } },
+                    })
+                    .should.be.rejectedWith(
+                        'Invalid order direction "sideways" for "id"',
+                    )
+            }),
+        ))
+
+    it("should accept every documented order direction", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await prepareData(dataSource.manager)
+
+                for (const order of [
+                    "asc",
+                    "ASC",
+                    1,
+                    { direction: "asc" },
+                    { direction: "ASC" },
+                ] as any[]) {
+                    const posts = await dataSource
+                        .createQueryBuilder(Post, "post")
+                        .setFindOptions({ order: { id: order } })
+                        .getMany()
+                    posts.map((post) => post.id).should.be.eql([1, 2, 3, 4])
+                }
+
+                for (const order of [
+                    "desc",
+                    "DESC",
+                    -1,
+                    { direction: "desc" },
+                ] as any[]) {
+                    const posts = await dataSource
+                        .createQueryBuilder(Post, "post")
+                        .setFindOptions({ order: { id: order } })
+                        .getMany()
+                    posts.map((post) => post.id).should.be.eql([4, 3, 2, 1])
+                }
+            }),
+        ))
+
     it("order by title", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
