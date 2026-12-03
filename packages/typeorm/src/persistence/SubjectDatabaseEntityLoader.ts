@@ -143,6 +143,15 @@ export class SubjectDatabaseEntityLoader {
             for (const subject of allSubjects) {
                 subject.databaseEntityLoaded = true
             }
+
+            if (
+                operationType !== "remove" &&
+                this.queryRunner.dataSource.driver.options.type !== "mongodb"
+            )
+                await this.loadSoftDeletedRelatedIds(
+                    allSubjects,
+                    loadRelationPropertyPaths,
+                )
         }
 
         const subjectGroups = this.groupByEntityTargets()
@@ -162,6 +171,83 @@ export class SubjectDatabaseEntityLoader {
     // ---------------------------------------------------------------------
     // Protected Methods
     // ---------------------------------------------------------------------
+
+    /**
+     * Finds which of the many-to-many related entities loaded with the database entities are soft-deleted
+     * and stores their ids in the subjects. The relation ids are loaded with soft-deleted entities included,
+     * so that the junction rows that already exist are not inserted again, but the persistence
+     * must not remove the rows the caller could not see. Skipped for targets without a delete date column.
+     *
+     * @param subjects
+     * @param relationPropertyPaths
+     */
+    protected async loadSoftDeletedRelatedIds(
+        subjects: Subject[],
+        relationPropertyPaths: string[],
+    ): Promise<void> {
+        for (const propertyPath of relationPropertyPaths) {
+            const relation = subjects[0].metadata.manyToManyRelations.find(
+                (relation) =>
+                    relation.propertyPath === propertyPath &&
+                    relation.persistenceEnabled !== false,
+            )
+            const inverseMetadata = relation?.inverseEntityMetadata
+            if (!relation || !inverseMetadata?.deleteDateColumn) continue
+
+            const relatedIds: ObjectLiteral[] = []
+            for (const subject of subjects) {
+                if (!subject.databaseEntity) continue
+                const value = relation.getEntityValue(subject.databaseEntity)
+                if (!Array.isArray(value)) continue
+                for (const relatedId of value) {
+                    const id = inverseMetadata.getEntityIdMap(relatedId)
+                    if (
+                        id &&
+                        !relatedIds.some((other) =>
+                            OrmUtils.compareIds(other, id),
+                        )
+                    )
+                        relatedIds.push(id)
+                }
+            }
+            if (!relatedIds.length) continue
+
+            const alias = "relatedEntity"
+            const softDeleted = await this.queryRunner.manager
+                .getRepository<ObjectLiteral>(inverseMetadata.target)
+                .createQueryBuilder(alias)
+                .select(
+                    inverseMetadata.primaryColumns.map(
+                        (column) => `${alias}.${column.propertyPath}`,
+                    ),
+                )
+                .withDeleted()
+                .whereInIds(relatedIds)
+                .andWhere(
+                    `${alias}.${inverseMetadata.deleteDateColumn.propertyPath} IS NOT NULL`,
+                )
+                .getMany()
+            if (!softDeleted.length) continue
+
+            const softDeletedIds = softDeleted.map((entity) =>
+                inverseMetadata.getEntityIdMap(entity),
+            ) as ObjectLiteral[]
+            for (const subject of subjects) {
+                if (!subject.databaseEntity) continue
+                const value = relation.getEntityValue(subject.databaseEntity)
+                if (!Array.isArray(value)) continue
+                subject.softDeletedRelatedIds[propertyPath] =
+                    softDeletedIds.filter((softDeletedId) =>
+                        value.some((relatedId: ObjectLiteral) =>
+                            OrmUtils.compareIds(
+                                inverseMetadata.getEntityIdMap(relatedId),
+                                softDeletedId,
+                            ),
+                        ),
+                    )
+            }
+        }
+    }
 
     /**
      * Groups given Subject objects into groups separated by entity targets.

@@ -234,9 +234,20 @@ export class ManyToManySubjectBuilder {
                 changedInverseEntityRelationIds.push(relatedEntityRelationIdMap)
         })
 
+        // junction rows of soft-deleted related entities are kept, the caller can't see those entities (see #13152)
+        const softDeletedRelatedEntityIds =
+            subject.softDeletedRelatedIds[relation.propertyPath] ?? []
+
         // now from all entities in the persisted entity find only those which aren't found in the db
         const removedJunctionEntityIds = databaseRelatedEntityIds.filter(
             (existRelationId) => {
+                if (
+                    softDeletedRelatedEntityIds.some((softDeletedId) =>
+                        OrmUtils.compareIds(softDeletedId, existRelationId),
+                    )
+                )
+                    return false
+
                 return !changedInverseEntityRelationIds.find(
                     (changedRelationId) => {
                         return OrmUtils.compareIds(
