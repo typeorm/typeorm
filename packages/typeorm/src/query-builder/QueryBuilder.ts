@@ -912,6 +912,21 @@ export abstract class QueryBuilder<Entity extends ObjectLiteral> {
 
                 const condition = `${column} IS NULL`
                 conditionsArray.push(condition)
+            } else if (
+                (this.expressionMap.queryType === "soft-delete" ||
+                    this.expressionMap.queryType === "restore") &&
+                metadata.deleteDateColumn
+            ) {
+                const column = this.escape(
+                    metadata.deleteDateColumn.databaseName,
+                )
+
+                const condition = `${column} IS ${
+                    this.expressionMap.queryType === "soft-delete"
+                        ? "NULL"
+                        : "NOT NULL"
+                }`
+                conditionsArray.push(condition)
             }
 
             if (metadata.discriminatorColumn && metadata.parentEntityMetadata) {

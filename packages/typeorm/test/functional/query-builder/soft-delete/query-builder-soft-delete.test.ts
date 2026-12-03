@@ -8,10 +8,17 @@ import {
 import type { DataSource } from "../../../../src/data-source/DataSource"
 import { User } from "./entity/User"
 import { LimitOnUpdateNotSupportedError } from "../../../../src/error/LimitOnUpdateNotSupportedError"
-import { Not, IsNull } from "../../../../src"
+import {
+    Not,
+    IsNull,
+    Brackets,
+    NotBrackets,
+    TypeORMError,
+} from "../../../../src"
 import { MissingDeleteDateColumnError } from "../../../../src/error/MissingDeleteDateColumnError"
 import { UserWithoutDeleteDate } from "./entity/UserWithoutDeleteDate"
 import { Photo } from "./entity/Photo"
+import { Document } from "./entity/Document"
 import { DriverUtils } from "../../../../src/driver/DriverUtils"
 
 describe("query builder > soft-delete", () => {
@@ -320,4 +327,248 @@ describe("query builder > soft-delete", () => {
                 expect(usersWithSoftDelete[1].picture.deletedAt).to.equal(null)
             }),
         ))
+
+    // https://github.com/typeorm/typeorm/issues/13004
+    it("should not overwrite already soft-deleted rows when using OR conditions or whereEntity", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const repository = dataSource.getRepository(Document)
+                // Save individually: Spanner's ReturningResultsEntityUpdator overwrites
+                // insertResult.raw with insertResult.raw[0] inside the per-entity map
+                // loop, assigning the first row's generated id to every bulk-saved item.
+                const deleted = await repository.save({ title: "deleted" })
+                const live1 = await repository.save({ title: "live-1" })
+                const live2 = await repository.save({ title: "live-2" })
+
+                await repository.softDelete(deleted.id)
+                const deletedBefore = await repository.findOneOrFail({
+                    where: { id: deleted.id },
+                    withDeleted: true,
+                })
+                expect(deletedBefore.version).to.equal(2)
+                expect(deletedBefore.deletedAt).to.be.instanceof(Date)
+
+                // whereEntity builds OR-chained ID clauses
+                await dataSource
+                    .createQueryBuilder()
+                    .softDelete()
+                    .from(Document)
+                    .whereEntity([deleted, live1])
+                    .updateEntity(dataSource.driver.options.type !== "spanner")
+                    .execute()
+
+                const [deletedAfterEntity, live1After] = await Promise.all([
+                    repository.findOneOrFail({
+                        where: { id: deleted.id },
+                        withDeleted: true,
+                    }),
+                    repository.findOneOrFail({
+                        where: { id: live1.id },
+                        withDeleted: true,
+                    }),
+                ])
+                expect(deletedAfterEntity.version).to.equal(2)
+                expect(deletedAfterEntity.deletedAt).to.deep.equal(
+                    deletedBefore.deletedAt,
+                )
+                expect(live1After.version).to.equal(2)
+                expect(live1After.deletedAt).to.be.instanceof(Date)
+
+                // orWhere + Brackets / NotBrackets
+                await dataSource
+                    .createQueryBuilder()
+                    .softDelete()
+                    .from(Document)
+                    .where(
+                        new Brackets((qb) => {
+                            qb.where("title = :t1", {
+                                t1: "deleted",
+                            }).orWhere("title = :t2", { t2: "live-1" })
+                        }),
+                    )
+                    .orWhere(
+                        new NotBrackets((qb) => {
+                            qb.where("title <> :t3", { t3: "live-2" })
+                        }),
+                    )
+                    .execute()
+
+                const [deletedAfterOr, live1AfterOr, live2AfterOr] =
+                    await Promise.all([
+                        repository.findOneOrFail({
+                            where: { id: deleted.id },
+                            withDeleted: true,
+                        }),
+                        repository.findOneOrFail({
+                            where: { id: live1.id },
+                            withDeleted: true,
+                        }),
+                        repository.findOneOrFail({
+                            where: { id: live2.id },
+                            withDeleted: true,
+                        }),
+                    ])
+                expect(deletedAfterOr.version).to.equal(2)
+                expect(live1AfterOr.version).to.equal(2)
+                expect(live2AfterOr.version).to.equal(2)
+                expect(live2AfterOr.deletedAt).to.be.instanceof(Date)
+            }),
+        ))
+
+    // https://github.com/typeorm/typeorm/issues/13004
+    it("should not touch live rows when restoring with OR conditions or whereEntity", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const repository = dataSource.getRepository(Document)
+                const live = await repository.save({ title: "live" })
+                const deleted1 = await repository.save({ title: "deleted-1" })
+                const deleted2 = await repository.save({ title: "deleted-2" })
+
+                await repository.softDelete([deleted1.id, deleted2.id])
+
+                // restore() with where("...").orWhere("...")
+                await dataSource
+                    .createQueryBuilder()
+                    .restore()
+                    .from(Document)
+                    .where("title = :t1", { t1: "live" })
+                    .orWhere("title = :t2", { t2: "deleted-1" })
+                    .execute()
+
+                const [liveAfterOr, deleted1AfterOr] = await Promise.all([
+                    repository.findOneOrFail({
+                        where: { id: live.id },
+                        withDeleted: true,
+                    }),
+                    repository.findOneOrFail({
+                        where: { id: deleted1.id },
+                        withDeleted: true,
+                    }),
+                ])
+                expect(liveAfterOr.version).to.equal(1)
+                expect(liveAfterOr.deletedAt).to.equal(null)
+                expect(deleted1AfterOr.version).to.equal(3)
+                expect(deleted1AfterOr.deletedAt).to.equal(null)
+
+                // restore() with whereEntity([live, deleted2])
+                await dataSource
+                    .createQueryBuilder()
+                    .restore()
+                    .from(Document)
+                    .whereEntity([live, deleted2])
+                    .updateEntity(dataSource.driver.options.type !== "spanner")
+                    .execute()
+
+                const [liveAfterEntity, deleted2AfterEntity] =
+                    await Promise.all([
+                        repository.findOneOrFail({
+                            where: { id: live.id },
+                            withDeleted: true,
+                        }),
+                        repository.findOneOrFail({
+                            where: { id: deleted2.id },
+                            withDeleted: true,
+                        }),
+                    ])
+                expect(liveAfterEntity.version).to.equal(1)
+                expect(liveAfterEntity.deletedAt).to.equal(null)
+                expect(deleted2AfterEntity.version).to.equal(3)
+                expect(deleted2AfterEntity.deletedAt).to.equal(null)
+            }),
+        ))
+
+    // https://github.com/typeorm/typeorm/issues/13004
+    it("should reject empty criteria in softDelete() and restore() instead of affecting all rows", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const repository = dataSource.getRepository(Document)
+                const doc1 = await repository.save({ title: "first" })
+                const doc2 = await repository.save({ title: "second" })
+
+                const emptyCriteria = [{}, [], new Brackets(() => {})]
+
+                for (const criteria of emptyCriteria) {
+                    await dataSource
+                        .createQueryBuilder()
+                        .softDelete()
+                        .from(Document)
+                        .where(criteria)
+                        .execute()
+                        .should.be.rejectedWith(
+                            TypeORMError,
+                            /Empty criteria\(s\) are not allowed for the soft-delete operation/,
+                        )
+                }
+
+                // all rows must remain live
+                const liveRows = await repository.find()
+                expect(liveRows).to.have.length(2)
+
+                // soft-delete doc1 and verify restore() also rejects empty criteria
+                await repository.softDelete(doc1.id)
+
+                for (const criteria of emptyCriteria) {
+                    await dataSource
+                        .createQueryBuilder()
+                        .restore()
+                        .from(Document)
+                        .where(criteria)
+                        .execute()
+                        .should.be.rejectedWith(
+                            TypeORMError,
+                            /Empty criteria\(s\) are not allowed for the restore operation/,
+                        )
+                }
+
+                const doc1After = await repository.findOneOrFail({
+                    where: { id: doc1.id },
+                    withDeleted: true,
+                })
+                const doc2After = await repository.findOneOrFail({
+                    where: { id: doc2.id },
+                    withDeleted: true,
+                })
+                expect(doc1After.deletedAt).to.be.instanceof(Date)
+                expect(doc2After.deletedAt).to.equal(null)
+            }),
+        ))
+
+    // https://github.com/typeorm/typeorm/issues/13004
+    it("should not mutate wheres or duplicate the delete-date guard on repeated getQuery/getSql calls", () => {
+        for (const dataSource of dataSources) {
+            const softDeleteQb = dataSource
+                .createQueryBuilder()
+                .softDelete()
+                .from(Document)
+                .where("title = :title", { title: "a" })
+
+            const softDeleteQuery1 = softDeleteQb.getQuery()
+            const softDeleteQuery2 = softDeleteQb.getQuery()
+            const softDeleteSql = softDeleteQb.getSql()
+            const [softDeleteParamSql] = softDeleteQb.getQueryAndParameters()
+
+            expect(softDeleteQb.expressionMap.wheres).to.have.length(1)
+            expect(softDeleteQuery2).to.equal(softDeleteQuery1)
+            expect(softDeleteParamSql).to.equal(softDeleteSql)
+            expect(softDeleteQuery1.match(/IS NULL/g) ?? []).to.have.length(1)
+            expect(softDeleteSql.match(/IS NULL/g) ?? []).to.have.length(1)
+
+            const restoreQb = dataSource
+                .createQueryBuilder()
+                .restore()
+                .from(Document)
+                .where("title = :title", { title: "a" })
+
+            const restoreQuery1 = restoreQb.getQuery()
+            const restoreQuery2 = restoreQb.getQuery()
+            const restoreSql = restoreQb.getSql()
+            const [restoreParamSql] = restoreQb.getQueryAndParameters()
+
+            expect(restoreQb.expressionMap.wheres).to.have.length(1)
+            expect(restoreQuery2).to.equal(restoreQuery1)
+            expect(restoreParamSql).to.equal(restoreSql)
+            expect(restoreQuery1.match(/IS NOT NULL/g) ?? []).to.have.length(1)
+            expect(restoreSql.match(/IS NOT NULL/g) ?? []).to.have.length(1)
+        }
+    })
 })

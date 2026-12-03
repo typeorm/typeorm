@@ -53,3 +53,5 @@ await myDataSource
     .where("id = :id", { id: 1 })
     .execute()
 ```
+
+Both `softDelete()` and `restore()` automatically apply a delete-date filter (`IS NULL` for `softDelete()`, `IS NOT NULL` for `restore()`) on top of your grouped `WHERE` conditions, so `OR` predicates do not bypass the filter. Passing empty criteria such as `.where({})` or `.where([])` throws an error instead of affecting all rows; omit `.where(...)` if you intentionally want to update every matching row.
