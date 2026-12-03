@@ -6,6 +6,7 @@ on:
       - opened
       - reopened
       - edited
+      - synchronize
 
 concurrency:
   group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}

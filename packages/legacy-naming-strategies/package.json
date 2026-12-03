@@ -1,6 +1,6 @@
 {
   "name": "@typeorm/legacy-naming-strategies",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Legacy naming strategies for TypeORM",
   "homepage": "https://typeorm.io",
   "bugs": {
