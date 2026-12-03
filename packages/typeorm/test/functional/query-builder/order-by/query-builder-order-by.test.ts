@@ -367,4 +367,39 @@ describe("query builder > order-by", () => {
                 expect(sql).to.include("ORDER BY")
             }),
         ))
+
+    // GitHub issue #10980
+    it("should order by a quoted select alias when using take with a join", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const posts = await dataSource.manager.save(
+                    Post,
+                    [1, 2, 3].map((myOrder) =>
+                        dataSource.manager.create(Post, { myOrder }),
+                    ),
+                )
+                await dataSource.manager.save(Comment, [
+                    { text: "a", post: posts[0], score: 5 },
+                    { text: "b", post: posts[1], score: 30 },
+                    { text: "c", post: posts[1], score: 10 },
+                    { text: "d", post: posts[2], score: 20 },
+                ])
+
+                const [loadedPosts, count] = await dataSource.manager
+                    .createQueryBuilder(Post, "post")
+                    .leftJoinAndSelect("post.comments", "comment")
+                    .addSelect("COALESCE(comment.score, 0)", "maxMatchingScore")
+                    .orderBy(
+                        dataSource.driver.escape("maxMatchingScore"),
+                        "DESC",
+                    )
+                    .take(10)
+                    .getManyAndCount()
+
+                expect(count).to.be.equal(3)
+                expect(loadedPosts.map((post) => post.myOrder)).to.be.eql([
+                    2, 3, 1,
+                ])
+            }),
+        ))
 })
