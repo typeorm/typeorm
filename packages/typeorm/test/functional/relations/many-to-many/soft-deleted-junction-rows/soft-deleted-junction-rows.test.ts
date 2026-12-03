@@ -8,6 +8,7 @@ import {
 import type { DataSource } from "../../../../../src/data-source/DataSource"
 import { Category } from "./entity/Category"
 import { Post } from "./entity/Post"
+import { Tag } from "./entity/Tag"
 
 // https://github.com/typeorm/typeorm/issues/13152
 describe("relations > many-to-many > soft-deleted junction rows", () => {
@@ -281,6 +282,77 @@ describe("relations > many-to-many > soft-deleted junction rows", () => {
                     "a",
                     "b",
                 ])
+            }),
+        ))
+
+    it("should keep the soft-deleted junction rows of every owner saved in the same call", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const [a, b, c] = await saveCategories(dataSource, [
+                    "a",
+                    "b",
+                    "c",
+                ])
+                const [post1, post2] = await dataSource.manager.save(Post, [
+                    { title: "post1", categories: [a, b] },
+                    { title: "post2", categories: [a, c] },
+                ])
+                await dataSource.manager.softDelete(Category, [b.id, c.id])
+
+                const loaded = await dataSource.manager.find(Post, {
+                    relations: { categories: true },
+                    order: { id: "ASC" },
+                })
+                for (const post of loaded) post.title += " renamed"
+                await dataSource.manager.save(Post, loaded)
+
+                expect(await categoryNames(dataSource, post1.id, true)).to.eql([
+                    "a",
+                    "b",
+                ])
+                expect(await categoryNames(dataSource, post2.id, true)).to.eql([
+                    "a",
+                    "c",
+                ])
+            }),
+        ))
+
+    it("should keep the junction rows of soft-deleted entities with a composite primary key", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const tags = await dataSource.manager.save(Tag, [
+                    { scope: "s", name: "x" },
+                    { scope: "s", name: "y" },
+                    { scope: "t", name: "y" },
+                ])
+                const post = await dataSource.manager.save(Post, {
+                    title: "post",
+                    tags,
+                })
+                await dataSource.manager.softDelete(Tag, {
+                    scope: "s",
+                    name: "y",
+                })
+
+                const loaded = await dataSource.manager.findOneOrFail(Post, {
+                    where: { id: post.id },
+                    relations: { tags: true },
+                })
+                expect(loaded.tags).to.have.length(2)
+                loaded.title = "renamed"
+                await dataSource.manager.save(Post, loaded)
+
+                const withDeleted = await dataSource.manager.findOneOrFail(
+                    Post,
+                    {
+                        where: { id: post.id },
+                        relations: { tags: true },
+                        withDeleted: true,
+                    },
+                )
+                expect(
+                    withDeleted.tags.map((tag) => tag.scope + tag.name).sort(),
+                ).to.eql(["sx", "sy", "ty"])
             }),
         ))
 })

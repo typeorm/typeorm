@@ -5,6 +5,7 @@ import { DeleteDateColumn } from "../../../../../../src/decorator/columns/Delete
 import { ManyToMany } from "../../../../../../src/decorator/relations/ManyToMany"
 import { JoinTable } from "../../../../../../src/decorator/relations/JoinTable"
 import { Category } from "./Category"
+import { Tag } from "./Tag"
 
 @Entity()
 export class Post {
@@ -20,4 +21,8 @@ export class Post {
     @ManyToMany(() => Category, (category) => category.posts)
     @JoinTable()
     categories: Category[] | null
+
+    @ManyToMany(() => Tag)
+    @JoinTable()
+    tags: Tag[]
 }
