@@ -164,6 +164,20 @@ export class Question {
 
 When you call `recover` on a soft-deleted entity that has many-to-many relations, the junction table rows are preserved — `softRemove` only sets `deletedAt` on the entity, it does not touch junction table entries. TypeORM correctly detects these existing junction rows during recovery and avoids duplicate inserts.
 
+### Saving entities with soft-deleted related entities
+
+`save` does not touch the junction table rows of soft-deleted related entities either. They are hidden from `find` by default, so an array loaded with the relation does not contain them, and saving it back keeps their rows. When a soft-deleted entity is restored, it is still linked.
+
+`save` can't tell an entity that was never loaded from one that was removed from the array on purpose, even if the relation was loaded with `withDeleted: true`. To unlink a soft-deleted entity, use the relation query builder:
+
+```typescript
+await dataSource
+    .createQueryBuilder()
+    .relation(Question, "categories")
+    .of(question)
+    .remove(category)
+```
+
 ## Loading many-to-many relations
 
 To load questions with categories inside you must specify the relation in `FindOptions`:
