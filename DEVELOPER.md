@@ -220,4 +220,4 @@ Publishing is handled by the `publish-package.yml` workflow using npm trusted pu
 
 ### Nightly builds
 
-Nightly versions are published automatically at 02:00 UTC for both `master` and `v0` when there have been commits since the last published nightly. They can also be triggered manually via workflow dispatch. Nightlies are tagged `dev` (master) and `nightly` (v0) on npm.
+Nightly versions are published automatically at 02:00 UTC for `master`. Each package (`typeorm`, `@typeorm/codemod`, `@typeorm/legacy-naming-strategies`) gets a nightly only when its directory, tests aside, has changed since its last published nightly. They can also be triggered manually via workflow dispatch. Nightlies are tagged `dev` (master) and `nightly` (v0) on npm.
