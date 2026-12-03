@@ -7,7 +7,11 @@ import type {
 import type { InvalidFindOptionsWhereBehavior } from "../driver/types/InvalidFindOptionsWhereBehavior"
 import { TypeORMError } from "../error"
 import { IsNull } from "../find-options/operator/IsNull"
-import { areUint8ArraysEqual, isUint8Array } from "./Uint8ArrayUtils"
+import {
+    areUint8ArraysEqual,
+    isUint8Array,
+    uint8ArrayToHex,
+} from "./Uint8ArrayUtils"
 
 export class OrmUtils {
     // -------------------------------------------------------------------------
@@ -214,6 +218,32 @@ export class OrmUtils {
         }
         OrmUtils.replaceEmptyObjectsWithBooleans(obj)
         return obj
+    }
+
+    /**
+     * Converts the value of a key column into a part of a lookup key.
+     * Different values of the same column give different parts once the parts
+     * are serialized with JSON.stringify.
+     *
+     * @param value value of the key column
+     * @returns the part of the key for the given value
+     */
+    public static serializeKeyValue(value: unknown): unknown {
+        if (isUint8Array(value)) {
+            return uint8ArrayToHex(value)
+        }
+
+        if (value !== null && typeof value === "object") {
+            return JSON.stringify(value)
+        }
+
+        if (typeof value === "number" && !Number.isFinite(value)) {
+            // JSON turns non-finite numbers into null; a nested tuple
+            // also keeps them distinct from literal string values.
+            return [value.toString()]
+        }
+
+        return typeof value === "bigint" ? value.toString() : value
     }
 
     /**
