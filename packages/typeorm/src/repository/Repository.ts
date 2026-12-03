@@ -216,15 +216,48 @@ export class Repository<Entity extends ObjectLiteral> {
      * @param entityOrEntities
      * @param options
      */
-    save<T extends DeepPartial<Entity>>(
+    async save<T extends DeepPartial<Entity>>(
         entityOrEntities: T | T[],
         options?: SaveOptions,
     ): Promise<T | T[]> {
-        return this.manager.save<Entity, T>(
-            this.metadata.target as any,
-            entityOrEntities as any,
-            options,
+        const target = this.metadata.target
+        const given = Array.isArray(entityOrEntities)
+            ? entityOrEntities
+            : [entityOrEntities]
+        const isPlain = (entity: T) =>
+            typeof target === "function" &&
+            entity !== null &&
+            typeof entity === "object" &&
+            !(entity instanceof target)
+
+        if (!given.some(isPlain))
+            return this.manager.save<Entity, T>(
+                target as any,
+                entityOrEntities as any,
+                options,
+            )
+
+        // Entity listeners only run on instances of the entity class, and subscribers would get plain objects:
+        // save an instance of each plain object, then copy the saved values back to the given object. Only the
+        // top level becomes an instance: nested relations stay the given objects, so cascades treat them as before
+        const toInstance = (entity: T) => {
+            const instance = this.metadata.create(this.queryRunner)
+            // An own "__proto__" key (JSON.parse makes one) would replace the instance's prototype and skip the listeners
+            for (const key of Object.keys(entity))
+                if (key !== "__proto__")
+                    instance[key] = (entity as ObjectLiteral)[key]
+            return instance
+        }
+        const instances = given.map((entity) =>
+            isPlain(entity) ? toInstance(entity) : entity,
         )
+        await this.manager.save(target as any, instances as any, options)
+        given.forEach((entity, index) => {
+            if (instances[index] !== entity)
+                Object.assign(entity as object, instances[index])
+        })
+
+        return entityOrEntities
     }
 
     /**
