@@ -159,7 +159,7 @@ jobs:
       - uses: ./.github/actions/setup-node
       - run: pnpm exec c8 pnpm test
         working-directory: packages/codemod
-      - uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
+      - uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         if: needs.detect-changes.outputs.sonar == 'true'
         with:
           projectBaseDir: packages/codemod
@@ -183,7 +183,7 @@ jobs:
           download-build: true
       - run: pnpm exec c8 pnpm test
         working-directory: packages/legacy-naming-strategies
-      - uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
+      - uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         if: needs.detect-changes.outputs.sonar == 'true'
         with:
           projectBaseDir: packages/legacy-naming-strategies
@@ -206,7 +206,7 @@ jobs:
           pattern: coverage-*
           path: packages/typeorm/coverage/
 
-      - uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
+      - uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         if: needs.detect-changes.outputs.sonar == 'true'
         with:
           projectBaseDir: packages/typeorm
