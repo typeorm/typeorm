@@ -211,13 +211,13 @@ Publishing is handled by the `publish-package.yml` workflow using npm trusted pu
 
 ### Stable release
 
-1. Create a branch from the target branch (e.g. `release-0.3.32` from `v0`, or `release-1.1.1` from `master`).
-2. Update the version in `package.json`.
+1. Create a branch from the target branch (e.g. `release-0.3.32` from `v0`, or `release-1.2.0` from `master`).
+2. Update the version in `package.json` and in `packages/typeorm/package.json`. Other packages need to have their versions bumped up independently in their `packages/*/package.json` on a case-by-case basis.
 3. Run `pnpm run changelog` to generate the changelog.
-4. Commit the changes and create a pull request targeting the release branch.
-5. Once merged, create a GitHub Release with a matching tag (e.g. `1.0.1`).
+4. Commit the changes and create a pull request targeting the release branch: `chore: prepare release 1.2.0`
+5. Once merged, create a matching tag (e.g. `1.2.0`) and a GitHub release.
 6. The workflow triggers on the `release: published` event and publishes to npm. The dist-tag is determined automatically: `latest` if the version is greater than the current latest on npm, otherwise `legacy`.
 
 ### Nightly builds
 
-Nightly versions are published automatically at 02:00 UTC for both `master` and `v0` when there have been commits since the last published nightly. They can also be triggered manually via workflow dispatch. Nightlies are tagged `dev` (master) and `nightly` (v0) on npm.
+Nightly versions are published automatically at 02:00 UTC for `master`. Each package (`typeorm`, `@typeorm/codemod`, `@typeorm/legacy-naming-strategies`) gets a nightly only when its directory, tests aside, has changed since its last published nightly. They can also be triggered manually via workflow dispatch. Nightlies are tagged `dev` (master) and `nightly` (v0) on npm.
