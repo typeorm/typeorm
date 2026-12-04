@@ -143,15 +143,6 @@ export class SubjectDatabaseEntityLoader {
             for (const subject of allSubjects) {
                 subject.databaseEntityLoaded = true
             }
-
-            if (
-                operationType !== "remove" &&
-                this.queryRunner.dataSource.driver.options.type !== "mongodb"
-            )
-                await this.loadSoftDeletedRelatedIds(
-                    allSubjects,
-                    loadRelationPropertyPaths,
-                )
         }
 
         const subjectGroups = this.groupByEntityTargets()
@@ -171,74 +162,6 @@ export class SubjectDatabaseEntityLoader {
     // ---------------------------------------------------------------------
     // Protected Methods
     // ---------------------------------------------------------------------
-
-    /**
-     * Finds which of the many-to-many related entities linked to the subjects are soft-deleted
-     * and stores their ids in the subjects. The relation ids are loaded with soft-deleted entities included,
-     * so that the junction rows that already exist are not inserted again, but the persistence
-     * must not remove the rows the caller could not see. Skipped for targets without a delete date column.
-     *
-     * @param subjects
-     * @param relationPropertyPaths
-     */
-    protected async loadSoftDeletedRelatedIds(
-        subjects: Subject[],
-        relationPropertyPaths: string[],
-    ): Promise<void> {
-        const metadata = subjects[0].metadata
-        for (const propertyPath of relationPropertyPaths) {
-            const relation = metadata.manyToManyRelations.find(
-                (relation) =>
-                    relation.propertyPath === propertyPath &&
-                    relation.persistenceEnabled !== false,
-            )
-            const inverseMetadata = relation?.inverseEntityMetadata
-            if (!relation || !inverseMetadata?.deleteDateColumn) continue
-
-            const linkedSubjects = subjects.filter(
-                (subject) =>
-                    subject.databaseEntity &&
-                    relation.getEntityValue(subject.databaseEntity)?.length,
-            )
-            if (!linkedSubjects.length) continue
-
-            // the query starts from the owners, so its parameters grow with the number of subjects, not with the related entities
-            const ownerAlias = "owner"
-            const relatedAlias = "related"
-            const owners = await this.queryRunner.manager
-                .getRepository<ObjectLiteral>(metadata.target)
-                .createQueryBuilder(ownerAlias)
-                .withDeleted() // before the join, which adds its own soft-delete condition otherwise
-                .select(
-                    metadata.primaryColumns.map(
-                        (column) => `${ownerAlias}.${column.propertyPath}`,
-                    ),
-                )
-                .innerJoin(`${ownerAlias}.${propertyPath}`, relatedAlias)
-                .addSelect(
-                    inverseMetadata.primaryColumns.map(
-                        (column) => `${relatedAlias}.${column.propertyPath}`,
-                    ),
-                )
-                .whereInIds(linkedSubjects.map((subject) => subject.identifier))
-                .andWhere(
-                    `${relatedAlias}.${inverseMetadata.deleteDateColumn.propertyPath} IS NOT NULL`,
-                )
-                .getMany()
-
-            for (const owner of owners) {
-                const ownerId = metadata.getEntityIdMap(owner)
-                const softDeletedIds = (
-                    (relation.getEntityValue(owner) as ObjectLiteral[]) ?? []
-                ).map((related) => inverseMetadata.getEntityIdMap(related)!)
-                for (const subject of linkedSubjects) {
-                    if (OrmUtils.compareIds(subject.identifier, ownerId))
-                        subject.softDeletedRelatedIds[propertyPath] =
-                            softDeletedIds
-                }
-            }
-        }
-    }
 
     /**
      * Groups given Subject objects into groups separated by entity targets.

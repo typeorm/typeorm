@@ -69,12 +69,6 @@ export class Subject {
     databaseEntityLoaded: boolean = false
 
     /**
-     * Ids of the many-to-many related entities that are soft-deleted, by relation property path.
-     * The database entity lists them, but the caller never sees them.
-     */
-    softDeletedRelatedIds: { [propertyPath: string]: ObjectLiteral[] } = {}
-
-    /**
      * Changes needs to be applied in the database for the given subject.
      */
     changeMaps: SubjectChangeMap[] = []
