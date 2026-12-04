@@ -59,8 +59,11 @@ export class ManyToManySubjectBuilder {
 
             // get all related entities (actually related entity relation ids) bind to this subject entity
             // by example: returns category ids of the post we are currently working with (subject.entity is post)
-            const relatedEntityRelationIdsInDatabase: ObjectLiteral[] =
-                relation.getEntityValue(subject.databaseEntity!)
+            const relatedEntityRelationIdsInDatabase:
+                ObjectLiteral[] | undefined = relation.getEntityValue(
+                subject.databaseEntity!,
+            )
+            if (!relatedEntityRelationIdsInDatabase) return
 
             // go through all related entities and create a new junction subject for each row in junction table
             relatedEntityRelationIdsInDatabase.forEach((relationId) => {
@@ -279,10 +282,9 @@ export class ManyToManySubjectBuilder {
         relation: RelationMetadata,
         relationId: ObjectLiteral,
     ) {
-        const ownerEntityMap = relation.isOwning ? subject.entity! : relationId
-        const inverseEntityMap = relation.isOwning
-            ? relationId
-            : subject.entity!
+        const subjectEntity = subject.entity ?? subject.databaseEntity!
+        const ownerEntityMap = relation.isOwning ? subjectEntity : relationId
+        const inverseEntityMap = relation.isOwning ? relationId : subjectEntity
 
         const identifier: ObjectLiteral = {}
         relation.junctionEntityMetadata!.ownerColumns.forEach((column) => {
