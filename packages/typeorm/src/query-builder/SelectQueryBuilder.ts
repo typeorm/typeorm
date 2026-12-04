@@ -3063,11 +3063,29 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         )
     }
 
+    /**
+     * Returns columns used to uniquely identify rows in distinct pagination
+     * and count queries. View entities without `@PrimaryColumn()` fall back to
+     * their declared columns, matching `RawSqlResultsToEntityTransformer`.
+     *
+     * @param metadata The entity metadata of the main query alias.
+     * @returns Columns that uniquely identify each row, or an empty array if none exist.
+     */
+    private getDistinctKeyColumns(metadata: EntityMetadata): ColumnMetadata[] {
+        if (metadata.primaryColumns.length > 0) {
+            return metadata.primaryColumns
+        }
+        if (metadata.tableType === "view") {
+            return metadata.columns
+        }
+        return []
+    }
+
     private computeCountExpression() {
         const mainAlias = this.expressionMap.mainAlias!.name // todo: will this work with "fromTableName"?
         const metadata = this.expressionMap.mainAlias!.metadata
 
-        const primaryColumns = metadata.primaryColumns
+        const keyColumns = this.getDistinctKeyColumns(metadata)
         const selectedColumns: string[] = []
 
         if (this.findOptions.select) {
@@ -3087,9 +3105,13 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             return "COUNT(1)"
         }
 
+        if (keyColumns.length === 0) {
+            return "COUNT(1)"
+        }
+
         // For everything else, we'll need to do some hackery to get the correct count values.
         return this.computeDistinctCountExpression(
-            primaryColumns.map(
+            keyColumns.map(
                 (column) =>
                     `${this.escape(mainAlias)}.${this.escape(column.databaseName)}`,
             ),
@@ -3517,34 +3539,39 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                 this.createOrderByCombinedWithSelectExpression("distinctAlias")
             const metadata = this.expressionMap.mainAlias.metadata
             const mainAliasName = this.expressionMap.mainAlias.name
+            const keyColumns = this.getDistinctKeyColumns(metadata)
 
-            const querySelects = metadata.primaryColumns.map(
-                (primaryColumn) => {
-                    const distinctAlias = this.escape("distinctAlias")
-                    const columnAlias = this.escape(
-                        DriverUtils.buildAlias(
-                            this.dataSource.driver,
-                            undefined,
-                            mainAliasName,
-                            primaryColumn.databaseName,
-                        ),
-                    )
-                    if (!orderBys[columnAlias])
-                        // make sure we aren't overriding user-defined order in inverse direction
-                        orderBys[columnAlias] = "ASC"
+            if (keyColumns.length === 0) {
+                throw new TypeORMError(
+                    `Cannot paginate query with joins on "${metadata.name}" because it has no primary or selectable columns.`,
+                )
+            }
 
-                    const alias = DriverUtils.buildAlias(
+            const querySelects = keyColumns.map((keyColumn) => {
+                const distinctAlias = this.escape("distinctAlias")
+                const columnAlias = this.escape(
+                    DriverUtils.buildAlias(
                         this.dataSource.driver,
                         undefined,
-                        "ids_" + mainAliasName,
-                        primaryColumn.databaseName,
-                    )
+                        mainAliasName,
+                        keyColumn.databaseName,
+                    ),
+                )
+                if (!orderBys[columnAlias])
+                    // make sure we aren't overriding user-defined order in inverse direction
+                    orderBys[columnAlias] = "ASC"
 
-                    return `${distinctAlias}.${columnAlias} AS ${this.escape(
-                        alias,
-                    )}`
-                },
-            )
+                const alias = DriverUtils.buildAlias(
+                    this.dataSource.driver,
+                    undefined,
+                    "ids_" + mainAliasName,
+                    keyColumn.databaseName,
+                )
+
+                return `${distinctAlias}.${columnAlias} AS ${this.escape(
+                    alias,
+                )}`
+            })
 
             const originalQuery = this.clone()
 
@@ -3581,22 +3608,25 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             if (rawResults.length > 0) {
                 let condition: string
                 const parameters: ObjectLiteral = {}
-                if (metadata.hasMultiplePrimaryKeys) {
+                if (keyColumns.length > 1) {
                     condition = rawResults
                         .map((result, index) => {
-                            return metadata.primaryColumns
-                                .map((primaryColumn) => {
-                                    const paramKey = `orm_distinct_ids_${index}_${primaryColumn.databaseName}`
+                            return keyColumns
+                                .map((keyColumn) => {
+                                    const paramKey = `orm_distinct_ids_${index}_${keyColumn.databaseName}`
                                     const paramKeyResult =
                                         DriverUtils.buildAlias(
                                             this.dataSource.driver,
                                             undefined,
                                             "ids_" + mainAliasName,
-                                            primaryColumn.databaseName,
+                                            keyColumn.databaseName,
                                         )
-                                    parameters[paramKey] =
-                                        result[paramKeyResult]
-                                    return `${mainAliasName}.${primaryColumn.propertyPath}=:${paramKey}`
+                                    const value = result[paramKeyResult]
+                                    if (value === null || value === undefined) {
+                                        return `${mainAliasName}.${keyColumn.propertyPath} IS NULL`
+                                    }
+                                    parameters[paramKey] = value
+                                    return `${mainAliasName}.${keyColumn.propertyPath}=:${paramKey}`
                                 })
                                 .join(" AND ")
                         })
@@ -3606,25 +3636,34 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                         this.dataSource.driver,
                         undefined,
                         "ids_" + mainAliasName,
-                        metadata.primaryColumns[0].databaseName,
+                        keyColumns[0].databaseName,
                     )
 
-                    const ids = rawResults.map((result) => result[alias])
-                    const areAllNumbers = ids.every(
-                        (id: any) => typeof id === "number",
+                    const ids = rawResults.map(
+                        (result): unknown => result[alias],
                     )
-                    if (areAllNumbers) {
-                        // fixes #190. if all numbers then its safe to perform query without parameter
-                        condition = `${mainAliasName}.${
-                            metadata.primaryColumns[0].propertyPath
-                        } IN (${ids.join(", ")})`
+                    const hasNull = ids.some(
+                        (id: unknown) => id === null || id === undefined,
+                    )
+                    const nonNullIds = ids.filter(
+                        (id: unknown) => id !== null && id !== undefined,
+                    )
+                    const colPath = `${mainAliasName}.${keyColumns[0].propertyPath}`
+                    if (nonNullIds.length === 0) {
+                        condition = `${colPath} IS NULL`
                     } else {
-                        parameters["orm_distinct_ids"] = ids
-                        condition =
-                            mainAliasName +
-                            "." +
-                            metadata.primaryColumns[0].propertyPath +
-                            " IN (:...orm_distinct_ids)"
+                        const areAllNumbers = nonNullIds.every(
+                            (id: unknown) => typeof id === "number",
+                        )
+                        const inCondition = areAllNumbers
+                            ? `${colPath} IN (${nonNullIds.join(", ")})`
+                            : (() => {
+                                  parameters["orm_distinct_ids"] = nonNullIds
+                                  return `${colPath} IN (:...orm_distinct_ids)`
+                              })()
+                        condition = hasNull
+                            ? `${inCondition} OR ${colPath} IS NULL`
+                            : inCondition
                     }
                 }
                 rawResults = await this.clone()
