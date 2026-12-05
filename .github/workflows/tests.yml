@@ -39,7 +39,7 @@ jobs:
 
             docs: &docs
               - *package-json
-              - docs/**/*
+              - apps/website/**/*
 
             src: &src
               - *package-json
@@ -65,7 +65,8 @@ jobs:
 
             lint:
               - *src-or-tests
-              # `pnpm run lint` fans out to every workspace package
+              # `pnpm run lint` fans out to every workspace project
+              - apps/**
               - packages/**
 
             codemod:
