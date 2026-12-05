@@ -4567,7 +4567,7 @@ export class PostgresQueryRunner
      */
     async getVersion(): Promise<string> {
         // we use `SELECT version()` instead of `SHOW server_version` or `SHOW server_version_num`
-        // to maintain compatability with Amazon Redshift.
+        // to maintain compatibility with Amazon Redshift.
         //
         // see:
         //  - https://github.com/typeorm/typeorm/pull/9319
