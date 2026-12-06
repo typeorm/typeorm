@@ -1,6 +1,10 @@
+import type { ColumnMetadata } from "../../metadata/ColumnMetadata"
 import type { EntityMetadata } from "../../metadata/EntityMetadata"
 import type { ObjectLiteral } from "../../common/ObjectLiteral"
 import { ObjectUtils } from "../../util/ObjectUtils"
+
+type PrimitiveKey = string | number | boolean | bigint
+type CompositeIndex = Map<PrimitiveKey, CompositeIndex | ObjectLiteral>
 
 /**
  * Transforms plain old javascript object
@@ -76,16 +80,75 @@ export class PlainObjectToNewEntityTransformer {
                         relation.setEntityValue(entity, entityRelatedValue)
                     }
 
-                    objectRelatedValue.forEach((objectRelatedValueItem) => {
-                        // check if we have this item from the merging object in the original entity we merge into
-                        let objectRelatedValueEntity = (
-                            entityRelatedValue as any[]
-                        ).find((entityRelatedValueItem) => {
-                            return relation.inverseEntityMetadata.compareEntities(
-                                objectRelatedValueItem,
-                                entityRelatedValueItem,
+                    const existingEntities =
+                        entityRelatedValue as ObjectLiteral[]
+                    const primaryColumns =
+                        relation.inverseEntityMetadata.primaryColumns
+                    const scalarIndex =
+                        primaryColumns.length === 1
+                            ? new Map<PrimitiveKey, ObjectLiteral>()
+                            : undefined
+                    const compositeIndex =
+                        primaryColumns.length > 1
+                            ? new Map<
+                                  PrimitiveKey,
+                                  CompositeIndex | ObjectLiteral
+                              >()
+                            : undefined
+
+                    // Index existing entities once; only record the first match per key
+                    // to preserve Array.prototype.find() semantics on duplicate IDs.
+                    if (scalarIndex || compositeIndex) {
+                        for (const existingItem of existingEntities) {
+                            const keys = this.extractPrimitiveKeys(
+                                existingItem,
+                                primaryColumns,
                             )
-                        })
+                            if (!keys) continue
+
+                            if (scalarIndex) {
+                                if (!scalarIndex.has(keys[0])) {
+                                    scalarIndex.set(keys[0], existingItem)
+                                }
+                            } else if (compositeIndex) {
+                                this.setInCompositeIndex(
+                                    compositeIndex,
+                                    keys,
+                                    existingItem,
+                                )
+                            }
+                        }
+                    }
+
+                    objectRelatedValue.forEach((objectRelatedValueItem) => {
+                        const keys =
+                            scalarIndex || compositeIndex
+                                ? this.extractPrimitiveKeys(
+                                      objectRelatedValueItem,
+                                      primaryColumns,
+                                  )
+                                : undefined
+
+                        let objectRelatedValueEntity: ObjectLiteral | undefined
+                        if (keys) {
+                            objectRelatedValueEntity = scalarIndex
+                                ? scalarIndex.get(keys[0])
+                                : this.findInCompositeIndex(
+                                      compositeIndex!,
+                                      keys,
+                                  )
+                        } else {
+                            // Fall back to compareEntities() for missing/incomplete IDs or
+                            // object-valued components (e.g. Date, Buffer, Uint8Array).
+                            objectRelatedValueEntity = existingEntities.find(
+                                (entityRelatedValueItem) => {
+                                    return relation.inverseEntityMetadata.compareEntities(
+                                        objectRelatedValueItem,
+                                        entityRelatedValueItem,
+                                    )
+                                },
+                            )
+                        }
 
                         const inverseEntityMetadata =
                             relation.inverseEntityMetadata.findInheritanceMetadata(
@@ -94,11 +157,26 @@ export class PlainObjectToNewEntityTransformer {
 
                         // if such item already exist then merge new data into it, if its not we create a new entity and merge it into the array
                         if (!objectRelatedValueEntity) {
-                            objectRelatedValueEntity =
+                            const createdEntity: ObjectLiteral =
                                 inverseEntityMetadata.create(undefined, {
                                     fromDeserializer: true,
                                 })
-                            entityRelatedValue.push(objectRelatedValueEntity)
+                            objectRelatedValueEntity = createdEntity
+                            existingEntities.push(createdEntity)
+
+                            if (keys) {
+                                if (scalarIndex) {
+                                    if (!scalarIndex.has(keys[0])) {
+                                        scalarIndex.set(keys[0], createdEntity)
+                                    }
+                                } else if (compositeIndex) {
+                                    this.setInCompositeIndex(
+                                        compositeIndex,
+                                        keys,
+                                        createdEntity,
+                                    )
+                                }
+                            }
                         }
 
                         this.groupAndTransform(
@@ -142,6 +220,83 @@ export class PlainObjectToNewEntityTransformer {
                     )
                 }
             })
+        }
+    }
+
+    /**
+     * Extracts primitive primary-key components for Map-based indexing.
+     * Returns undefined if any component is missing or not a supported primitive,
+     * so callers fall back to EntityMetadata.compareEntities().
+     *
+     * @param entity
+     * @param primaryColumns
+     */
+    private extractPrimitiveKeys(
+        entity: ObjectLiteral,
+        primaryColumns: ColumnMetadata[],
+    ): PrimitiveKey[] | undefined {
+        if (
+            !entity ||
+            typeof entity !== "object" ||
+            primaryColumns.length === 0
+        )
+            return undefined
+
+        const keys: PrimitiveKey[] = new Array(primaryColumns.length)
+        for (let i = 0; i < primaryColumns.length; i++) {
+            const value = primaryColumns[i].getEntityValue(entity)
+            if (value === null || value === undefined) return undefined
+
+            const type = typeof value
+            if (
+                type !== "string" &&
+                type !== "number" &&
+                type !== "boolean" &&
+                type !== "bigint"
+            ) {
+                return undefined
+            }
+
+            keys[i] = value as PrimitiveKey
+        }
+        return keys
+    }
+
+    private findInCompositeIndex(
+        index: CompositeIndex,
+        keys: PrimitiveKey[],
+    ): ObjectLiteral | undefined {
+        let current: CompositeIndex = index
+        for (let i = 0; i < keys.length - 1; i++) {
+            const next = current.get(keys[i])
+            if (!(next instanceof Map)) return undefined
+            current = next
+        }
+        const leaf = current.get(keys[keys.length - 1])
+        return leaf instanceof Map ? undefined : leaf
+    }
+
+    private setInCompositeIndex(
+        index: CompositeIndex,
+        keys: PrimitiveKey[],
+        entity: ObjectLiteral,
+    ): void {
+        let current: CompositeIndex = index
+        for (let i = 0; i < keys.length - 1; i++) {
+            const key = keys[i]
+            const existing = current.get(key)
+            let next: CompositeIndex
+            if (existing instanceof Map) {
+                next = existing
+            } else {
+                next = new Map<PrimitiveKey, CompositeIndex | ObjectLiteral>()
+                current.set(key, next)
+            }
+            current = next
+        }
+        const lastKey = keys[keys.length - 1]
+        if (!current.has(lastKey)) {
+            current.set(lastKey, entity)
         }
     }
 }
