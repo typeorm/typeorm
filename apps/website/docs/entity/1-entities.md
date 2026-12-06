@@ -24,6 +24,8 @@ export class User {
 }
 ```
 
+If your TypeScript configuration enables `strictPropertyInitialization`, add the definite assignment assertion operator (`!`) to entity properties that TypeORM initializes when loading entities, for example `id!: number`. Alternatively, initialize the properties in a constructor or disable that compiler check for your entity classes.
+
 This will create following database table:
 
 ```text
