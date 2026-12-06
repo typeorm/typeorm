@@ -12,6 +12,23 @@ describe("DateUtils", () => {
         expect(DateUtils).to.equal(DateUtilsDirect)
     })
 
+    it("should format the UTC time of a date when utc is set", () => {
+        const originalTZ = process.env.TZ
+        process.env.TZ = "Asia/Kolkata"
+        try {
+            const time = new Date(Date.UTC(1970, 0, 1, 8, 5, 3))
+            expect(DateUtils.mixedTimeToString(time)).to.equal("13:35:03")
+            expect(DateUtils.mixedTimeToString(time, false, true)).to.equal(
+                "08:05:03",
+            )
+            expect(DateUtils.mixedTimeToString(time, true, true)).to.equal(
+                "08:05",
+            )
+        } finally {
+            process.env.TZ = originalTZ
+        }
+    })
+
     it("should expose its static helpers through the public export", () => {
         const date = new Date(Date.UTC(2023, 4, 9))
         expect(DateUtils.mixedDateToDateString(date, { utc: true })).to.equal(

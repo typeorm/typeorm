@@ -578,7 +578,21 @@ export class SqlServerDriver implements Driver {
         } else if (columnMetadata.type === "date") {
             return DateUtils.mixedDateToDate(value, columnMetadata.utc)
         } else if (columnMetadata.type === "time") {
-            return DateUtils.mixedTimeToDate(value)
+            const time = DateUtils.mixedTimeToDate(value)
+            if (time instanceof Date && this.isUseUtcEnabled()) {
+                return new Date(
+                    Date.UTC(
+                        1970,
+                        0,
+                        1,
+                        time.getHours(),
+                        time.getMinutes(),
+                        time.getSeconds(),
+                        time.getMilliseconds(),
+                    ),
+                )
+            }
+            return time
         } else if (
             columnMetadata.type === "datetime" ||
             columnMetadata.type === "smalldatetime" ||
@@ -637,7 +651,11 @@ export class SqlServerDriver implements Driver {
                 utc: columnMetadata.utc,
             })
         } else if (columnMetadata.type === "time") {
-            value = DateUtils.mixedTimeToString(value)
+            value = DateUtils.mixedTimeToString(
+                value,
+                false,
+                this.isUseUtcEnabled(),
+            )
         } else if (columnMetadata.type === "simple-array") {
             value = DateUtils.stringToSimpleArray(value)
         } else if (columnMetadata.type === "simple-json") {
@@ -1201,6 +1219,16 @@ export class SqlServerDriver implements Driver {
                 return i % 2 === 1 ? v : v.toLowerCase()
             })
             .join(`'`)
+    }
+
+    /**
+     * Checks if the `useUTC` option is passed to the mssql client, see createPool.
+     *
+     * @returns true when `useUTC` is enabled
+     */
+    protected isUseUtcEnabled(): boolean {
+        const options = this.options.extra?.options ?? this.options.options
+        return options?.useUTC === true
     }
 
     /**

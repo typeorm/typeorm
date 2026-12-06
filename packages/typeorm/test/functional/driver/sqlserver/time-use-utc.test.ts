@@ -1,0 +1,93 @@
+import "reflect-metadata"
+import { expect } from "chai"
+import {
+    closeTestingConnections,
+    createTestingConnections,
+    reloadTestingDatabases,
+} from "../../../utils/test-utils"
+import type { DataSource } from "../../../../src"
+import { Shift } from "./entity/Shift"
+
+// https://github.com/typeorm/typeorm/issues/10403
+for (const useUTC of [true, false]) {
+    describe(`driver > sqlserver > time columns with useUTC ${useUTC}`, () => {
+        let originalTZ: string | undefined
+        let dataSources: DataSource[]
+
+        const getStoredTime = async (dataSource: DataSource) => {
+            const [row] = await dataSource.query(
+                `SELECT CONVERT(varchar(8), "startsAt", 108) AS "startsAt" FROM "shift"`,
+            )
+            return row.startsAt
+        }
+
+        before(async () => {
+            originalTZ = process.env.TZ
+            process.env.TZ = "Asia/Kolkata"
+            dataSources = await createTestingConnections({
+                entities: [Shift],
+                enabledDrivers: ["mssql"],
+                driverSpecific: {
+                    options: { useUTC },
+                },
+            })
+        })
+
+        after(async () => {
+            process.env.TZ = originalTZ
+            await closeTestingConnections(dataSources)
+        })
+
+        beforeEach(() => reloadTestingDatabases(dataSources))
+
+        it("should read a stored time without shifting it by the local time zone", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    await dataSource.query(
+                        `INSERT INTO "shift" ("startsAt") VALUES ('08:15:30')`,
+                    )
+
+                    const shift = await dataSource.manager.findOneByOrFail(
+                        Shift,
+                        {},
+                    )
+
+                    expect(shift.startsAt).to.equal("08:15:30")
+                }),
+            ))
+
+        it("should store a time string without shifting it by the local time zone", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const shift = new Shift()
+                    shift.startsAt = "08:15:30"
+                    await dataSource.manager.save(shift)
+
+                    expect(await getStoredTime(dataSource)).to.equal("08:15:30")
+
+                    const loadedShift =
+                        await dataSource.manager.findOneByOrFail(Shift, {
+                            id: shift.id,
+                        })
+                    expect(loadedShift.startsAt).to.equal("08:15:30")
+                }),
+            ))
+
+        it("should store the local time of a Date", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const shift = new Shift()
+                    shift.startsAt = new Date(2026, 5, 1, 8, 15, 30)
+                    await dataSource.manager.save(shift)
+
+                    expect(await getStoredTime(dataSource)).to.equal("08:15:30")
+
+                    const loadedShift =
+                        await dataSource.manager.findOneByOrFail(Shift, {
+                            id: shift.id,
+                        })
+                    expect(loadedShift.startsAt).to.equal("08:15:30")
+                }),
+            ))
+    })
+}
