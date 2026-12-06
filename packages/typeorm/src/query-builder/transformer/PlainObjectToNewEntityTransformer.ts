@@ -80,6 +80,8 @@ export class PlainObjectToNewEntityTransformer {
                         relation.setEntityValue(entity, entityRelatedValue)
                     }
 
+                    if (objectRelatedValue.length === 0) return
+
                     const existingEntities =
                         entityRelatedValue as ObjectLiteral[]
                     const primaryColumns =
@@ -281,10 +283,11 @@ export class PlainObjectToNewEntityTransformer {
         for (let i = 0; i < keys.length - 1; i++) {
             const next = current.get(keys[i])
             if (!(next instanceof Map)) return undefined
-            current = next
+            current = next as CompositeIndex
         }
-        const leaf = current.get(keys[keys.length - 1])
-        return leaf instanceof Map ? undefined : leaf
+        // Leaf maps at depth primaryColumns.length - 1 only store entities,
+        // so Map-subclass entities are returned directly without instanceof checks.
+        return current.get(keys[keys.length - 1]) as ObjectLiteral | undefined
     }
 
     private setInCompositeIndex(

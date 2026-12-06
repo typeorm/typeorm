@@ -612,5 +612,63 @@ describe("repository > relation-array matching", () => {
                 ).to.equal("Y")
             })
         })
+
+        it("should handle empty incoming relation array without scanning existing items", () => {
+            dataSources.forEach((dataSource) => {
+                const repo = dataSource.getRepository(Parent)
+
+                const existing = new CompositeItem()
+                existing.tenantId = 1
+                existing.code = "A"
+                existing.name = "Existing"
+
+                const parent = new Parent()
+                parent.title = "Parent"
+                parent.compositeItems = [existing]
+
+                const merged = repo.merge(parent, {
+                    compositeItems: [],
+                })
+                expect(merged.compositeItems).to.have.lengthOf(1)
+                expect(merged.compositeItems[0]).to.equal(existing)
+
+                const created = repo.create({
+                    title: "Created",
+                    compositeItems: [],
+                })
+                expect(created.compositeItems).to.deep.equal([])
+            })
+        })
+
+        it("should match Map-subclass entities with composite primary keys", () => {
+            dataSources.forEach((dataSource) => {
+                const repo = dataSource.getRepository(Parent)
+
+                class MapCompositeItem extends Map {
+                    tenantId!: number
+                    code!: string
+                    name!: string
+                }
+
+                const existing = new MapCompositeItem()
+                existing.tenantId = 1
+                existing.code = "MAP"
+                existing.name = "Initial"
+
+                const parent = new Parent()
+                parent.title = "Parent"
+                parent.compositeItems = [existing as unknown as CompositeItem]
+
+                const merged = repo.merge(parent, {
+                    compositeItems: [
+                        { tenantId: 1, code: "MAP", name: "Updated" },
+                    ],
+                })
+
+                expect(merged.compositeItems).to.have.lengthOf(1)
+                expect(merged.compositeItems[0]).to.equal(existing)
+                expect(merged.compositeItems[0].name).to.equal("Updated")
+            })
+        })
     })
 })
