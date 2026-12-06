@@ -6,13 +6,21 @@ import {
     createTestingConnections,
     reloadTestingDatabases,
 } from "../../../utils/test-utils"
+import { BoolBigIntItem } from "./entity/BoolBigIntItem"
 import { BufferKeyItem } from "./entity/BufferKeyItem"
 import { CompositeItem } from "./entity/CompositeItem"
 import { CompositeTag } from "./entity/CompositeTag"
 import { DateKeyItem } from "./entity/DateKeyItem"
 import { EmbeddedKey, EmbeddedKeyItem } from "./entity/EmbeddedKeyItem"
+import { NonIdItem } from "./entity/NonIdItem"
 import { NumberItem } from "./entity/NumberItem"
 import { Parent } from "./entity/Parent"
+import {
+    CompositeRelationKeyItem,
+    Owner,
+    RelationKeyItem,
+} from "./entity/RelationKeyItem"
+import { StiAlphaItem, StiBetaItem } from "./entity/StiItem"
 import { StringItem } from "./entity/StringItem"
 
 describe("repository > relation-array matching", () => {
@@ -347,6 +355,261 @@ describe("repository > relation-array matching", () => {
                 expect(merged.bufferKeyItems[0]).to.equal(existing)
                 expect(merged.bufferKeyItems[0].name).to.equal("Updated")
                 expect(merged.bufferKeyItems[1].name).to.equal("Second")
+            })
+        })
+
+        it("should not match single-column id when value is NaN (matching compareIds)", () => {
+            dataSources.forEach((dataSource) => {
+                const repo = dataSource.getRepository(Parent)
+
+                const existing = new NumberItem()
+                existing.id = NaN
+                existing.name = "Existing NaN"
+
+                const parent = new Parent()
+                parent.title = "Parent"
+                parent.numberItems = [existing]
+
+                const merged = repo.merge(parent, {
+                    numberItems: [{ id: NaN, name: "Incoming NaN" }],
+                })
+
+                expect(merged.numberItems).to.have.lengthOf(2)
+
+                const created = repo.create({
+                    title: "Created",
+                    numberItems: [
+                        { id: NaN, name: "First NaN" },
+                        { id: NaN, name: "Second NaN" },
+                    ],
+                })
+
+                expect(created.numberItems).to.have.lengthOf(2)
+            })
+        })
+
+        it("should match single-column non-id primary keys in create() and merge()", () => {
+            dataSources.forEach((dataSource) => {
+                const repo = dataSource.getRepository(Parent)
+
+                const created = repo.create({
+                    title: "Created",
+                    nonIdItems: [
+                        { code: "K1", name: "First" },
+                        { code: "K1", name: "Updated", extra: "from-second" },
+                    ],
+                })
+                expect(created.nonIdItems).to.have.lengthOf(1)
+                expect(created.nonIdItems[0].name).to.equal("Updated")
+                expect(created.nonIdItems[0].extra).to.equal("from-second")
+
+                const existing = new NonIdItem()
+                existing.code = "K1"
+                existing.name = "Existing"
+                existing.extra = "keep"
+
+                const parent = new Parent()
+                parent.title = "Parent"
+                parent.nonIdItems = [existing]
+
+                const merged = repo.merge(parent, {
+                    nonIdItems: [
+                        { code: "K1", name: "Merged" },
+                        { code: "K2", name: "Added" },
+                    ],
+                })
+                expect(merged.nonIdItems).to.have.lengthOf(2)
+                expect(merged.nonIdItems[0]).to.equal(existing)
+                expect(merged.nonIdItems[0].name).to.equal("Merged")
+                expect(merged.nonIdItems[0].extra).to.equal("keep")
+            })
+        })
+
+        it("should match boolean and bigint composite primary key components in create() and merge()", () => {
+            dataSources.forEach((dataSource) => {
+                const repo = dataSource.getRepository(Parent)
+
+                const created = repo.create({
+                    title: "Created",
+                    boolBigIntItems: [
+                        { active: true, seq: 10n, name: "First" },
+                        { active: false, seq: 10n, name: "False 10" },
+                        {
+                            active: true,
+                            seq: 10n,
+                            name: "Updated True 10",
+                            extra: "merged",
+                        },
+                    ],
+                })
+                expect(created.boolBigIntItems).to.have.lengthOf(2)
+                expect(created.boolBigIntItems[0].name).to.equal(
+                    "Updated True 10",
+                )
+                expect(created.boolBigIntItems[0].extra).to.equal("merged")
+
+                const existing = new BoolBigIntItem()
+                existing.active = true
+                existing.seq = 10n
+                existing.name = "Existing"
+
+                const parent = new Parent()
+                parent.title = "Parent"
+                parent.boolBigIntItems = [existing]
+
+                const merged = repo.merge(parent, {
+                    boolBigIntItems: [
+                        { active: true, seq: 10n, name: "Merged" },
+                        { active: true, seq: 20n, name: "New 20" },
+                    ],
+                })
+                expect(merged.boolBigIntItems).to.have.lengthOf(2)
+                expect(merged.boolBigIntItems[0]).to.equal(existing)
+                expect(merged.boolBigIntItems[0].name).to.equal("Merged")
+            })
+        })
+
+        it("should handle @ManyToOne relation-based primary keys via compareEntities() fallback", () => {
+            dataSources.forEach((dataSource) => {
+                const repo = dataSource.getRepository(Parent)
+
+                const owner1 = new Owner()
+                owner1.id = 1
+                owner1.name = "Owner 1"
+
+                const existing = new RelationKeyItem()
+                existing.owner = owner1
+                existing.ownerId = 1
+                existing.name = "Existing"
+
+                const parent = new Parent()
+                parent.title = "Parent"
+                parent.relationKeyItems = [existing]
+
+                const merged = repo.merge(parent, {
+                    relationKeyItems: [
+                        { ownerId: 1, name: "Updated" },
+                        { ownerId: 2, name: "Second" },
+                    ],
+                })
+                expect(merged.relationKeyItems).to.have.lengthOf(2)
+                expect(merged.relationKeyItems[0]).to.equal(existing)
+                expect(merged.relationKeyItems[0].name).to.equal("Updated")
+
+                const created = repo.create({
+                    title: "Created",
+                    relationKeyItems: [
+                        { ownerId: 1, name: "First" },
+                        { ownerId: 1, name: "Merged" },
+                    ],
+                })
+                expect(created.relationKeyItems).to.have.lengthOf(1)
+                expect(created.relationKeyItems[0].name).to.equal("Merged")
+            })
+        })
+
+        it("should handle composite relation-based primary keys via compareEntities() fallback", () => {
+            dataSources.forEach((dataSource) => {
+                const repo = dataSource.getRepository(Parent)
+
+                const existing = new CompositeRelationKeyItem()
+                existing.ownerId = 1
+                existing.slot = "primary"
+                existing.name = "Existing"
+
+                const parent = new Parent()
+                parent.title = "Parent"
+                parent.compositeRelationKeyItems = [existing]
+
+                const merged = repo.merge(parent, {
+                    compositeRelationKeyItems: [
+                        { ownerId: 1, slot: "primary", name: "Updated" },
+                        { ownerId: 1, slot: "secondary", name: "Added" },
+                    ],
+                })
+                expect(merged.compositeRelationKeyItems).to.have.lengthOf(2)
+                expect(merged.compositeRelationKeyItems[0]).to.equal(existing)
+                expect(merged.compositeRelationKeyItems[0].name).to.equal(
+                    "Updated",
+                )
+
+                const created = repo.create({
+                    title: "Created",
+                    compositeRelationKeyItems: [
+                        { ownerId: 1, slot: "primary", name: "First" },
+                        { ownerId: 1, slot: "primary", name: "Merged" },
+                    ],
+                })
+                expect(created.compositeRelationKeyItems).to.have.lengthOf(1)
+                expect(created.compositeRelationKeyItems[0].name).to.equal(
+                    "Merged",
+                )
+            })
+        })
+
+        it("should preserve STI subclass instantiation and matching in relation arrays", () => {
+            dataSources.forEach((dataSource) => {
+                const repo = dataSource.getRepository(Parent)
+
+                const existingAlpha = new StiAlphaItem()
+                existingAlpha.id = 1
+                existingAlpha.commonName = "Alpha"
+                existingAlpha.alphaProp = "A1"
+
+                const parent = new Parent()
+                parent.title = "Parent"
+                parent.stiItems = [existingAlpha]
+
+                const merged = repo.merge(parent, {
+                    stiItems: [
+                        {
+                            id: 1,
+                            type: "alpha",
+                            commonName: "Alpha Updated",
+                            alphaProp: "A2",
+                        } as any,
+                        {
+                            id: 2,
+                            type: "beta",
+                            commonName: "Beta",
+                            betaProp: "B1",
+                        } as any,
+                    ],
+                })
+
+                expect(merged.stiItems).to.have.lengthOf(2)
+                expect(merged.stiItems[0]).to.equal(existingAlpha)
+                expect(merged.stiItems[0]).to.be.instanceOf(StiAlphaItem)
+                expect((merged.stiItems[0] as StiAlphaItem).alphaProp).to.equal(
+                    "A2",
+                )
+                expect(merged.stiItems[1]).to.be.instanceOf(StiBetaItem)
+                expect((merged.stiItems[1] as StiBetaItem).betaProp).to.equal(
+                    "B1",
+                )
+
+                const created = repo.create({
+                    title: "Created",
+                    stiItems: [
+                        {
+                            id: 10,
+                            type: "alpha",
+                            commonName: "First",
+                            alphaProp: "X",
+                        } as any,
+                        {
+                            id: 10,
+                            type: "alpha",
+                            commonName: "Second",
+                            alphaProp: "Y",
+                        } as any,
+                    ],
+                })
+                expect(created.stiItems).to.have.lengthOf(1)
+                expect(created.stiItems[0]).to.be.instanceOf(StiAlphaItem)
+                expect(
+                    (created.stiItems[0] as StiAlphaItem).alphaProp,
+                ).to.equal("Y")
             })
         })
     })

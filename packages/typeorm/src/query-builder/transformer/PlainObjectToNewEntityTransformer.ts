@@ -84,12 +84,19 @@ export class PlainObjectToNewEntityTransformer {
                         entityRelatedValue as ObjectLiteral[]
                     const primaryColumns =
                         relation.inverseEntityMetadata.primaryColumns
+                    const canIndex =
+                        primaryColumns.length > 0 &&
+                        primaryColumns.every(
+                            (column) =>
+                                !column.relationMetadata &&
+                                !column.referencedColumn,
+                        )
                     const scalarIndex =
-                        primaryColumns.length === 1
+                        canIndex && primaryColumns.length === 1
                             ? new Map<PrimitiveKey, ObjectLiteral>()
                             : undefined
                     const compositeIndex =
-                        primaryColumns.length > 1
+                        canIndex && primaryColumns.length > 1
                             ? new Map<
                                   PrimitiveKey,
                                   CompositeIndex | ObjectLiteral
@@ -254,6 +261,10 @@ export class PlainObjectToNewEntityTransformer {
                 type !== "boolean" &&
                 type !== "bigint"
             ) {
+                return undefined
+            }
+
+            if (type === "number" && Number.isNaN(value)) {
                 return undefined
             }
 
