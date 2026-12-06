@@ -89,5 +89,35 @@ for (const useUTC of [true, false]) {
                     expect(loadedShift.startsAt).to.equal("08:15:30")
                 }),
             ))
+
+        it("should find a time saved as a Date by an equal Date", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const shift = new Shift()
+                    shift.startsAt = new Date(2026, 5, 1, 8, 15, 30)
+                    await dataSource.manager.save(shift)
+
+                    const foundShift = await dataSource.manager.findOneBy(
+                        Shift,
+                        { startsAt: new Date(2026, 5, 1, 8, 15, 30) },
+                    )
+                    expect(foundShift?.id).to.equal(shift.id)
+                }),
+            ))
+
+        it("should find a time saved as a Date by a time string", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const shift = new Shift()
+                    shift.startsAt = new Date(2026, 5, 1, 8, 15, 30)
+                    await dataSource.manager.save(shift)
+
+                    const foundShift = await dataSource.manager.findOneBy(
+                        Shift,
+                        { startsAt: "08:15:30" },
+                    )
+                    expect(foundShift?.id).to.equal(shift.id)
+                }),
+            ))
     })
 }

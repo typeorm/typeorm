@@ -578,21 +578,7 @@ export class SqlServerDriver implements Driver {
         } else if (columnMetadata.type === "date") {
             return DateUtils.mixedDateToDate(value, columnMetadata.utc)
         } else if (columnMetadata.type === "time") {
-            const time = DateUtils.mixedTimeToDate(value)
-            if (time instanceof Date && this.isUseUtcEnabled()) {
-                return new Date(
-                    Date.UTC(
-                        1970,
-                        0,
-                        1,
-                        time.getHours(),
-                        time.getMinutes(),
-                        time.getSeconds(),
-                        time.getMilliseconds(),
-                    ),
-                )
-            }
-            return time
+            return this.prepareTimeValue(value)
         } else if (
             columnMetadata.type === "datetime" ||
             columnMetadata.type === "smalldatetime" ||
@@ -1116,6 +1102,8 @@ export class SqlServerDriver implements Driver {
             return value
         }
 
+        if (column.type === "time") value = this.prepareTimeValue(value)
+
         return this.parametrizeValue(column, value)
     }
 
@@ -1229,6 +1217,32 @@ export class SqlServerDriver implements Driver {
     protected isUseUtcEnabled(): boolean {
         const options = this.options.extra?.options ?? this.options.options
         return options?.useUTC === true
+    }
+
+    /**
+     * Converts a time string or Date into the Date the mssql client sends as the given local time.
+     *
+     * @param value time string or Date
+     * @returns the Date to send, or the value itself when it is neither a string nor a Date
+     */
+    protected prepareTimeValue(value: unknown): unknown {
+        const time = DateUtils.mixedTimeToDate(value)
+        // a time string is set on the current date, which keeps its milliseconds
+        if (typeof value === "string") time.setMilliseconds(0)
+        if (time instanceof Date && this.isUseUtcEnabled()) {
+            return new Date(
+                Date.UTC(
+                    1970,
+                    0,
+                    1,
+                    time.getHours(),
+                    time.getMinutes(),
+                    time.getSeconds(),
+                    time.getMilliseconds(),
+                ),
+            )
+        }
+        return time
     }
 
     /**
