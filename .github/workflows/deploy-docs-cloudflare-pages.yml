@@ -5,7 +5,7 @@ on:
     branches:
       - master
     paths:
-      - "docs/**"
+      - "apps/website/**"
       - ".github/workflows/deploy-docs-cloudflare-pages.yml"
 
 concurrency:
@@ -26,5 +26,5 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: docs
+          workingDirectory: apps/website
           command: pages deploy build --project-name=typeorm
