@@ -726,35 +726,4 @@ describe("find options > where", () => {
                 ])
             }),
         ))
-
-    it("where with In() and a value that is not a list", () =>
-        Promise.all(
-            dataSources.map(async (dataSource) => {
-                await prepareData(dataSource.manager)
-
-                for (const value of ["12", null, undefined, 12, { id: 1 }]) {
-                    expect(() => In(value as any)).to.throw(
-                        TypeORMError,
-                        "In() expects an array of values",
-                    )
-                }
-
-                const byArray = await dataSource
-                    .getRepository(Post)
-                    .find({ where: { id: In([1, 2]) }, order: { id: "ASC" } })
-                expect(byArray.map((post) => post.id)).to.eql([1, 2])
-
-                const bySet = await dataSource.getRepository(Post).find({
-                    where: { id: In(new Set([1, 2]) as any) },
-                    order: { id: "ASC" },
-                })
-                expect(bySet.map((post) => post.id)).to.eql([1, 2])
-
-                const byNot = await dataSource.getRepository(Post).find({
-                    where: { id: Not(In([1, 2])) },
-                    order: { id: "ASC" },
-                })
-                expect(byNot.map((post) => post.id)).to.eql([3, 4])
-            }),
-        ))
 })

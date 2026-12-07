@@ -13,12 +13,7 @@ import { FindOperator } from "../FindOperator"
 export function In<T>(
     value: readonly T[] | FindOperator<T>,
 ): FindOperator<any> {
-    if (
-        !Array.isArray(value) &&
-        !InstanceChecker.isFindOperator(value) &&
-        (typeof value === "string" ||
-            typeof (value as any)?.[Symbol.iterator] !== "function")
-    ) {
+    if (!Array.isArray(value) && !InstanceChecker.isFindOperator(value)) {
         throw new TypeORMError(
             `In() expects an array of values, but got ${
                 value === null ? "null" : typeof value
