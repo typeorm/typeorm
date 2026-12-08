@@ -61,6 +61,7 @@ const createWithRow = async (
     const escape = (name: string) => dataSource.driver.escape(name)
     const queryRunner = dataSource.createQueryRunner()
     try {
+        await queryRunner.dropTable(table, true)
         await queryRunner.createTable(table)
         await queryRunner.query(
             `INSERT INTO ${escape(table.name)} (${escape("id")}, ${escape("heading")}) VALUES (1, '${value}')`,
