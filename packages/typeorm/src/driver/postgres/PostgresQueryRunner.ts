@@ -212,15 +212,24 @@ export class PostgresQueryRunner
 
         await this.broadcaster.broadcast("BeforeTransactionCommit")
 
+        let rolledBack = false
         if (this.transactionDepth > 1) {
             await this.query(
                 `RELEASE SAVEPOINT typeorm_${this.transactionDepth - 1}`,
             )
         } else {
-            await this.query("COMMIT")
+            const result = await this.query("COMMIT", undefined, true)
             this.isTransactionActive = false
+            rolledBack = result?.command === "ROLLBACK"
         }
         this.transactionDepth -= 1
+
+        if (rolledBack) {
+            await this.broadcaster.broadcast("AfterTransactionRollback")
+            throw new TypeORMError(
+                "Transaction was rolled back by PostgreSQL: COMMIT completed with command tag ROLLBACK.",
+            )
+        }
 
         await this.broadcaster.broadcast("AfterTransactionCommit")
     }
@@ -308,6 +317,10 @@ export class PostgresQueryRunner
 
                 if (raw.hasOwnProperty("rowCount")) {
                     result.affected = raw.rowCount
+                }
+
+                if (raw.hasOwnProperty("command")) {
+                    result.command = raw.command
                 }
 
                 switch (raw.command) {

@@ -16,4 +16,6 @@ export class QueryResult<T = any> {
      * Number of affected rows/documents
      */
     affected?: number
+
+    command?: string
 }
