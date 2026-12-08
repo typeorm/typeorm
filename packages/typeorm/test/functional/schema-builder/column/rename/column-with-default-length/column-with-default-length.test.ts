@@ -83,6 +83,19 @@ const titleOf = async (
     return rows[0]?.title
 }
 
+const reloadedTitleLength = async (
+    dataSource: DataSource,
+    tableName: string,
+): Promise<string | undefined> => {
+    const queryRunner = dataSource.createQueryRunner()
+    try {
+        const table = await queryRunner.getTable(tableName)
+        return table?.findColumnByName("title")?.length
+    } finally {
+        await queryRunner.release()
+    }
+}
+
 // https://github.com/typeorm/typeorm/issues/13162
 describe("schema builder > column > rename > column with default length", () => {
     // TypeORM's SAP HANA driver rejects an explicit length on char columns.
@@ -181,13 +194,10 @@ describe("schema builder > column > rename > column with default length", () => 
                     const tableName = await createWithRow(dataSource, table)
 
                     await dataSource.synchronize()
-                    const queryRunner = dataSource.createQueryRunner()
-                    const reloaded = (await queryRunner.getTable(tableName))!
-                    await queryRunner.release()
 
-                    expect(reloaded.findColumnByName("title")!.length).to.equal(
-                        "64",
-                    )
+                    expect(
+                        await reloadedTitleLength(dataSource, tableName),
+                    ).to.equal("64")
                 }),
             ))
     })
@@ -207,13 +217,10 @@ describe("schema builder > column > rename > column with default length", () => 
                     const tableName = await createWithRow(dataSource, table)
 
                     await dataSource.synchronize()
-                    const queryRunner = dataSource.createQueryRunner()
-                    const reloaded = (await queryRunner.getTable(tableName))!
-                    await queryRunner.release()
 
-                    expect(reloaded.findColumnByName("title")!.length).to.equal(
-                        "255",
-                    )
+                    expect(
+                        await reloadedTitleLength(dataSource, tableName),
+                    ).to.equal("255")
                 }),
             ))
     })
