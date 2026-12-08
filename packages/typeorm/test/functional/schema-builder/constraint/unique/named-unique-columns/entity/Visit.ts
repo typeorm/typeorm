@@ -9,6 +9,6 @@ export class Visit {
     @Column()
     kind: string
 
-    @Column()
+    @Column({ length: 64 })
     goal: string
 }

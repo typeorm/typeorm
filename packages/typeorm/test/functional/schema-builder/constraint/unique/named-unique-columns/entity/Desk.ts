@@ -15,7 +15,7 @@ export class Desk {
     @Column()
     room: string
 
-    @Column()
+    @Column({ length: 64 })
     place: string
 
     @VirtualColumn({

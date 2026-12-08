@@ -9,6 +9,6 @@ export class Slot {
     @Column()
     room: string
 
-    @Column()
+    @Column({ length: 64 })
     start: string
 }
