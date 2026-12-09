@@ -30,13 +30,7 @@ async function execAsync(command: string) {
 
 function browserCopySources() {
     return gulp
-        .src([
-            "./src/**/*.ts",
-            "!./src/commands/*.ts",
-            "!./src/cli.ts",
-            "!./src/typeorm.ts",
-            "!./src/typeorm-model-shim.ts",
-        ])
+        .src(["./src/**/*.ts", "!./src/commands/*.ts", "!./src/cli*.ts"])
         .pipe(gulp.dest("./build/browser/src"))
 }
 
@@ -95,8 +89,16 @@ async function nodeCreateEsmIndex() {
 async function copyPackageFile() {
     const pkg = JSON.parse(await fs.readFile("./package.json", "utf8"))
 
-    // Preserve devDependencies used by `typeorm init` to generate project package.json
-    const initDevDeps = ["@types/node", "ts-node", "typescript"]
+    // Preserve the database drivers `typeorm init` pins for the selected `--database`
+    const initDevDeps = [
+        "@google-cloud/spanner",
+        "better-sqlite3",
+        "mongodb",
+        "mssql",
+        "mysql2",
+        "oracledb",
+        "pg",
+    ]
     pkg.devDependencies = Object.fromEntries(
         initDevDeps
             .filter((dep) => dep in (pkg.devDependencies ?? {}))
