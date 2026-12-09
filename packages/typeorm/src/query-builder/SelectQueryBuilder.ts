@@ -2945,7 +2945,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             return []
 
         const nonSelectedPrimaryColumns = this.expressionMap.queryEntity
-            ? metadata.primaryColumns.filter(
+            ? this.getDistinctKeyColumns(metadata).filter(
                   (primaryColumn) => columns.indexOf(primaryColumn) === -1,
               )
             : []
@@ -3063,10 +3063,41 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         )
     }
 
+    private static readonly POSTGRES_UNCOMPARABLE_TYPES = new Set([
+        "json",
+        "xml",
+        "point",
+        "line",
+        "lseg",
+        "box",
+        "path",
+        "polygon",
+        "circle",
+    ])
+
+    private isDistinctComparableColumn(column: ColumnMetadata): boolean {
+        if (column.isVirtual || column.isVirtualProperty) {
+            return false
+        }
+        if (this.dataSource.driver.spatialTypes.includes(column.type)) {
+            return false
+        }
+        const type =
+            typeof column.type === "string" ? column.type.toLowerCase() : ""
+        if (
+            (DriverUtils.isPostgresFamily(this.dataSource.driver) ||
+                this.dataSource.driver.options.type === "cockroachdb") &&
+            SelectQueryBuilder.POSTGRES_UNCOMPARABLE_TYPES.has(type)
+        ) {
+            return false
+        }
+        return true
+    }
+
     /**
      * Returns columns used to uniquely identify rows in distinct pagination
      * and count queries. View entities without `@PrimaryColumn()` fall back to
-     * their declared columns, matching `RawSqlResultsToEntityTransformer`.
+     * their comparable physical columns, matching `RawSqlResultsToEntityTransformer`.
      *
      * @param metadata The entity metadata of the main query alias.
      * @returns Columns that uniquely identify each row, or an empty array if none exist.
@@ -3076,7 +3107,9 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             return metadata.primaryColumns
         }
         if (metadata.tableType === "view") {
-            return metadata.columns
+            return metadata.columns.filter((column) =>
+                this.isDistinctComparableColumn(column),
+            )
         }
         return []
     }
@@ -3085,6 +3118,9 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         const mainAlias = this.expressionMap.mainAlias!.name // todo: will this work with "fromTableName"?
         const metadata = this.expressionMap.mainAlias!.metadata
 
+        const isViewFallback =
+            metadata.primaryColumns.length === 0 &&
+            metadata.tableType === "view"
         const keyColumns = this.getDistinctKeyColumns(metadata)
         const selectedColumns: string[] = []
 
@@ -3093,7 +3129,10 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         }
 
         if (selectedColumns.length > 0) {
-            return this.computeDistinctCountExpression(selectedColumns)
+            return this.computeDistinctCountExpression(
+                selectedColumns,
+                isViewFallback,
+            )
         }
 
         // If we aren't doing anything that will create a join, we can use a simpler `COUNT` instead
@@ -3115,6 +3154,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                 (column) =>
                     `${this.escape(mainAlias)}.${this.escape(column.databaseName)}`,
             ),
+            isViewFallback,
         )
     }
 
@@ -3146,20 +3186,44 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         return Array.from(selectedColumns)
     }
 
-    private computeDistinctCountExpression(columns: string[]): string {
+    private wrapNullSafeDistinctColumn(column: string): string {
+        const driver = this.dataSource.driver
+        if (driver.options.type === "spanner") {
+            return `CASE WHEN ${column} IS NULL THEN '0' ELSE CONCAT('1:', CAST(${column} AS STRING)) END`
+        }
+        if (
+            DriverUtils.isMySQLFamily(driver) ||
+            driver.options.type === "mssql"
+        ) {
+            return `CASE WHEN ${column} IS NULL THEN '0' ELSE CONCAT('1:', ${column}) END`
+        }
+        return `CASE WHEN ${column} IS NULL THEN '0' ELSE '1:' || ${column} END`
+    }
+
+    private computeDistinctCountExpression(
+        columns: string[],
+        preserveNulls: boolean = false,
+    ): string {
         if (
             this.dataSource.driver.options.type === "cockroachdb" ||
             DriverUtils.isPostgresFamily(this.dataSource.driver)
         ) {
             // Postgres and CockroachDB can pass multiple parameters to the `DISTINCT` function
             // https://www.postgresql.org/docs/9.5/sql-select.html#SQL-DISTINCT
-            return "COUNT(DISTINCT(" + columns.join(", ") + "))"
+            const distinctColumns = preserveNulls
+                ? columns.flatMap((column) => [`(${column} IS NULL)`, column])
+                : columns
+            return "COUNT(DISTINCT(" + distinctColumns.join(", ") + "))"
         }
+
+        const distinctColumns = preserveNulls
+            ? columns.map((column) => this.wrapNullSafeDistinctColumn(column))
+            : columns
 
         if (DriverUtils.isMySQLFamily(this.dataSource.driver)) {
             // MySQL & MariaDB can pass multiple parameters to the `DISTINCT` language construct
             // https://mariadb.com/kb/en/count-distinct/
-            return "COUNT(DISTINCT " + columns.join(", ") + ")"
+            return "COUNT(DISTINCT " + distinctColumns.join(", ") + ")"
         }
 
         if (this.dataSource.driver.options.type === "mssql") {
@@ -3167,10 +3231,9 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             // distinct counting multiple columns & they don't have the same operator
             // characteristic for concatenating, so we gotta use the `CONCAT` function.
             // However, If it's exactly 1 column we can omit the `CONCAT` for better performance.
+            const columnsExpression = distinctColumns.join(", '|;|', ")
 
-            const columnsExpression = columns.join(", '|;|', ")
-
-            if (columns.length === 1) {
+            if (distinctColumns.length === 1) {
                 return `COUNT(DISTINCT(${columnsExpression}))`
             }
 
@@ -3180,15 +3243,14 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         if (this.dataSource.driver.options.type === "spanner") {
             // spanner also has gotta be different from everyone else.
             // they do not support concatenation of different column types without casting them to string
-
-            if (columns.length === 1) {
-                return `COUNT(DISTINCT(${columns[0]}))`
+            if (distinctColumns.length === 1) {
+                return `COUNT(DISTINCT(${distinctColumns[0]}))`
             }
 
-            const columnsExpression = columns
-                .map((column) => `CAST(${column} AS STRING)`)
-                .join(", '|;|', ")
-            return `COUNT(DISTINCT(CONCAT(${columnsExpression})))`
+            const mappedColumns = preserveNulls
+                ? distinctColumns
+                : distinctColumns.map((column) => `CAST(${column} AS STRING)`)
+            return `COUNT(DISTINCT(CONCAT(${mappedColumns.join(", '|;|', ")})))`
         }
 
         // If all else fails, fall back to a `COUNT` and `DISTINCT` across all the primary columns concatenated.
@@ -3197,8 +3259,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
 
         // Please note, if there is only one primary column that the concatenation does not occur in this
         // query and the query is a standard `COUNT DISTINCT` in that case.
-
-        return `COUNT(DISTINCT(` + columns.join(" || '|;|' || ") + "))"
+        return `COUNT(DISTINCT(` + distinctColumns.join(" || '|;|' || ") + "))"
     }
 
     protected async executeCountQuery(

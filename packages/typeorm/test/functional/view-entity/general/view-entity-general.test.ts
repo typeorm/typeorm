@@ -2,7 +2,15 @@ import "../../../utils/test-setup"
 import { expect } from "chai"
 import { Album } from "./entity/Album"
 import { Category } from "./entity/Category"
-import type { DataSource } from "../../../../src"
+import {
+    Column,
+    DataSource,
+    Entity,
+    PrimaryGeneratedColumn,
+    ViewColumn,
+    ViewEntity,
+    VirtualColumn,
+} from "../../../../src"
 import {
     closeTestingConnections,
     createTestingConnections,
@@ -188,4 +196,192 @@ describe("view entity > general", () => {
                 expect(secondPage[0].name).to.equal("About Boeing")
             }),
         ))
+
+    it("should paginate partially selected joined queries on view entities without leaking unrequested columns", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const category1 = new Category()
+                category1.name = "Cars"
+                await dataSource.manager.save(category1)
+
+                const category2 = new Category()
+                category2.name = "Airplanes"
+                await dataSource.manager.save(category2)
+
+                const post1 = new Post()
+                post1.name = "About BMW"
+                post1.categoryId = category1.id
+                await dataSource.manager.save(post1)
+
+                const post2 = new Post()
+                post2.name = "About Boeing"
+                post2.categoryId = category2.id
+                await dataSource.manager.save(post2)
+
+                const [items, count] = await dataSource
+                    .createQueryBuilder(PostCategory, "pc")
+                    .select("pc.name")
+                    .leftJoin(Category, "cat", "cat.name = pc.categoryName")
+                    .orderBy("pc.id", "ASC")
+                    .skip(1)
+                    .take(1)
+                    .getManyAndCount()
+
+                expect(count).to.equal(2)
+                expect(items).to.have.length(1)
+                expect(items[0].name).to.equal("About Boeing")
+                expect(items[0].id).to.be.undefined
+                expect(items[0].categoryName).to.be.undefined
+            }),
+        ))
+})
+
+describe("view entity > joined pagination edge cases", () => {
+    @Entity("edge_category")
+    class EdgeCategory {
+        @PrimaryGeneratedColumn()
+        id: number
+
+        @Column()
+        name: string
+    }
+
+    @Entity("edge_post")
+    class EdgePost {
+        @PrimaryGeneratedColumn()
+        id: number
+
+        @Column()
+        name: string
+
+        @Column({ type: "int", nullable: true })
+        categoryId: number | null
+    }
+
+    @ViewEntity({
+        name: "edge_post_view",
+        expression: (connection: DataSource) =>
+            connection
+                .createQueryBuilder()
+                .select("post.id", "id")
+                .addSelect("post.name", "name")
+                .addSelect("category.name", "categoryName")
+                .from(EdgePost, "post")
+                .leftJoin(
+                    EdgeCategory,
+                    "category",
+                    "category.id = post.categoryId",
+                ),
+    })
+    class EdgePostView {
+        @ViewColumn()
+        id: number
+
+        @ViewColumn()
+        name: string
+
+        @ViewColumn()
+        categoryName: string | null
+
+        @VirtualColumn({
+            type: "varchar",
+            query: (alias) => `UPPER(${alias}.name)`,
+        })
+        upperName: string
+    }
+
+    let dataSources: DataSource[]
+    before(async () => {
+        dataSources = await createTestingConnections({
+            disabledDrivers: ["spanner"],
+            entities: [EdgeCategory, EdgePost, EdgePostView],
+        })
+    })
+    beforeEach(() => reloadTestingDatabases(dataSources))
+    after(() => closeTestingConnections(dataSources))
+
+    it("should count and paginate view rows with null left-join columns and virtual columns", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const category = new EdgeCategory()
+                category.name = "Cars"
+                await dataSource.manager.save(category)
+
+                const matchedPost = new EdgePost()
+                matchedPost.name = "About BMW"
+                matchedPost.categoryId = category.id
+                await dataSource.manager.save(matchedPost)
+
+                const unmatchedPost = new EdgePost()
+                unmatchedPost.name = "Uncategorized"
+                unmatchedPost.categoryId = null
+                await dataSource.manager.save(unmatchedPost)
+
+                const [firstPage, count] = await dataSource
+                    .createQueryBuilder(EdgePostView, "v")
+                    .leftJoin(EdgeCategory, "cat", "cat.name = v.categoryName")
+                    .orderBy("v.id", "ASC")
+                    .take(1)
+                    .getManyAndCount()
+
+                expect(count).to.equal(2)
+                expect(firstPage).to.have.length(1)
+                expect(firstPage[0].name).to.equal("About BMW")
+                expect(firstPage[0].upperName).to.equal("ABOUT BMW")
+
+                const secondPage = await dataSource
+                    .createQueryBuilder(EdgePostView, "v")
+                    .leftJoin(EdgeCategory, "cat", "cat.name = v.categoryName")
+                    .orderBy("v.id", "ASC")
+                    .skip(1)
+                    .take(1)
+                    .getMany()
+
+                expect(secondPage).to.have.length(1)
+                expect(secondPage[0].name).to.equal("Uncategorized")
+                expect(secondPage[0].categoryName).to.be.null
+                expect(secondPage[0].upperName).to.equal("UNCATEGORIZED")
+            }),
+        ))
+
+    it("should exclude non-comparable postgres json columns from distinct key selection", async () => {
+        @ViewEntity({
+            name: "pg_json_view",
+            expression: "SELECT 1 AS id, '{}'::json AS payload",
+        })
+        class PgJsonView {
+            @ViewColumn()
+            id: number
+
+            @Column({ type: "json" })
+            payload: Record<string, unknown>
+        }
+
+        const pgDataSource = new DataSource({
+            type: "postgres",
+            entities: [PgJsonView],
+        })
+        await (
+            pgDataSource as unknown as { buildMetadatas(): Promise<void> }
+        ).buildMetadatas()
+
+        const qb = pgDataSource
+            .createQueryBuilder(PgJsonView, "v")
+            .leftJoin("other", "o", "1 = 1")
+            .take(1)
+        const metadata = pgDataSource.getMetadata(PgJsonView)
+        const keyColumns = (
+            qb as unknown as {
+                getDistinctKeyColumns(m: typeof metadata): {
+                    databaseName: string
+                }[]
+            }
+        ).getDistinctKeyColumns(metadata)
+        const countExpr = (
+            qb as unknown as { computeCountExpression(): string }
+        ).computeCountExpression()
+
+        expect(keyColumns.map((col) => col.databaseName)).to.deep.equal(["id"])
+        expect(countExpr).to.not.include("payload")
+    })
 })
