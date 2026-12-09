@@ -32,12 +32,14 @@ describe("entity-schema > columns > postgres", () => {
                 ).to.equal(true)
 
                 const queryRunner = dataSource.createQueryRunner()
-                const table = await queryRunner.getTable("event")
-                await queryRunner.release()
-
-                expect(
-                    table!.findColumnByName("id")!.generatedIdentity,
-                ).to.equal("ALWAYS")
+                try {
+                    const table = await queryRunner.getTable("event")
+                    expect(
+                        table!.findColumnByName("id")!.generatedIdentity,
+                    ).to.equal("ALWAYS")
+                } finally {
+                    await queryRunner.release()
+                }
             }),
         ))
 })
