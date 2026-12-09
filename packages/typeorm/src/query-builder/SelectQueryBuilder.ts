@@ -2624,8 +2624,9 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                         typeof orderBys[columnName] === "string"
                             ? orderBys[columnName]
                             : orderBys[columnName].order +
-                              " " +
-                              orderBys[columnName].nulls
+                              (orderBys[columnName].nulls
+                                  ? " " + orderBys[columnName].nulls
+                                  : "")
 
                     if (/[;'"\\]/.test(orderValue))
                         throw new TypeORMError(
@@ -4203,19 +4204,6 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                                     selection: undefined,
                                     relationMetadata: eagerRelation,
                                 })
-                            }
-
-                            if (
-                                selection &&
-                                typeof selection[relationName] === "object"
-                            ) {
-                                this.buildSelect(
-                                    selection[
-                                        relationName
-                                    ] as FindOptionsSelect<any>,
-                                    relation.inverseEntityMetadata,
-                                    joinAlias,
-                                )
                             }
                         },
                     )
