@@ -6,6 +6,7 @@ import {
     closeTestingConnections,
     createTestingConnections,
 } from "../../../../../utils/test-utils"
+import { ArchivedHabilitation } from "./entity/ArchivedHabilitation"
 import { Habilitation } from "./entity/Habilitation"
 import { Ledger } from "./entity/Ledger"
 import { Membership } from "./entity/Membership"
@@ -175,6 +176,49 @@ describe("schema builder > index > change > partial index where > hand-made SQLi
                 const waybill = await loadTable(dataSource, "waybill")
                 expect(waybill.indices[0].where).to.equal("")
                 await expectNoPendingQueries(dataSource)
+            }),
+        ))
+})
+
+describe("schema builder > index > change > partial index where > attached SQLite database", () => {
+    let dataSources: DataSource[]
+    before(async () => {
+        dataSources = await createTestingConnections({
+            entities: [Habilitation, ArchivedHabilitation],
+            enabledDrivers: ["better-sqlite3"],
+            schemaCreate: true,
+            dropSchema: true,
+        })
+    })
+    after(() => closeTestingConnections(dataSources))
+
+    it("should keep a partial index whose name is also used in an attached database", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const queryRunner = dataSource.createQueryRunner()
+                try {
+                    const tables = await queryRunner.getTables(
+                        dataSource.entityMetadatas.map(
+                            (metadata) => metadata.tablePath,
+                        ),
+                    )
+                    const habilitation = tables.find(
+                        (table) => table.name === "habilitation",
+                    )!
+                    expect(habilitation.indices[0].where).to.equal(
+                        `"ends_at" IS NULL`,
+                    )
+                } finally {
+                    await queryRunner.release()
+                }
+
+                const sqlInMemory = await dataSource.driver
+                    .createSchemaBuilder()
+                    .log()
+                const queriesOnHabilitation = sqlInMemory.upQueries
+                    .map((query) => query.query)
+                    .filter((query) => query.includes(`"habilitation"`))
+                expect(queriesOnHabilitation).to.eql([])
             }),
         ))
 })

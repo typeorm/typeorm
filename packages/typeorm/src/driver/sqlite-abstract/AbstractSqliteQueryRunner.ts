@@ -1868,7 +1868,9 @@ export abstract class AbstractSqliteQueryRunner
                     ) // unqiue
                     .map(async (dbIndexName) => {
                         const indexDef = dbIndicesDef.find(
-                            (dbIndexDef) => dbIndexDef["name"] === dbIndexName,
+                            (dbIndexDef) =>
+                                dbIndexDef["name"] === dbIndexName &&
+                                dbIndexDef["database"] === dbTable["database"],
                         )
                         const dbIndex = dbIndices.find(
                             (dbIndex) => dbIndex["name"] === dbIndexName,
