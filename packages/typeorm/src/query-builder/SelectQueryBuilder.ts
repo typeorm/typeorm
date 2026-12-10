@@ -216,24 +216,30 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         if (!selection) return this
 
         if (Array.isArray(selection)) {
-            this.expressionMap.selects = this.expressionMap.selects.concat(
-                selection.map((selection) => ({ selection: selection })),
-            )
+            selection.forEach((selection) => this.pushSelect(selection))
         } else if (typeof selection === "function") {
             const subQueryBuilder = selection(this.subQuery())
             this.setParameters(subQueryBuilder.getParameters())
-            this.expressionMap.selects.push({
-                selection: subQueryBuilder.getQuery(),
-                aliasName: selectionAliasName,
-            })
+            this.pushSelect(subQueryBuilder.getQuery(), selectionAliasName)
         } else if (selection) {
-            this.expressionMap.selects.push({
-                selection: selection,
-                aliasName: selectionAliasName,
-            })
+            this.pushSelect(selection, selectionAliasName)
         }
 
         return this
+    }
+
+    /**
+     * Adds a selection to the query, unless the same selection with the same
+     * alias is already there.
+     */
+    private pushSelect(selection: string, aliasName?: string) {
+        const alreadySelected = this.expressionMap.selects.some(
+            (select) =>
+                select.selection === selection && select.aliasName === aliasName,
+        )
+        if (alreadySelected) return
+
+        this.expressionMap.selects.push({ selection, aliasName })
     }
 
     /**
@@ -4674,4 +4680,4 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         }
         return condition.length ? "(" + condition + ")" : condition
     }
-}
+                }
