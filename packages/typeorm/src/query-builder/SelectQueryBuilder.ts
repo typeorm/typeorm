@@ -2944,8 +2944,19 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             // however not in the case when nothing (even partial) was selected from this target (for example joins without selection)
             return []
 
+        const isJoinedPagination =
+            (Boolean(this.expressionMap.skip) ||
+                Boolean(this.expressionMap.take)) &&
+            this.expressionMap.joinAttributes.length > 0 &&
+            this.expressionMap.groupBys.length === 0
+        const distinctKeyColumns =
+            metadata.primaryColumns.length > 0
+                ? metadata.primaryColumns
+                : isJoinedPagination
+                  ? this.getDistinctKeyColumns(metadata)
+                  : []
         const nonSelectedPrimaryColumns = this.expressionMap.queryEntity
-            ? this.getDistinctKeyColumns(metadata).filter(
+            ? distinctKeyColumns.filter(
                   (primaryColumn) => columns.indexOf(primaryColumn) === -1,
               )
             : []
@@ -3075,8 +3086,24 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         "circle",
     ])
 
+    private static readonly ORACLE_UNCOMPARABLE_TYPES = new Set([
+        "clob",
+        "nclob",
+        "blob",
+        "bfile",
+        "long",
+        "long raw",
+        "json",
+    ])
+
+    private static readonly MSSQL_UNCOMPARABLE_TYPES = new Set([
+        "text",
+        "ntext",
+        "image",
+    ])
+
     private isDistinctComparableColumn(column: ColumnMetadata): boolean {
-        if (column.isVirtual || column.isVirtualProperty) {
+        if (!column.isSelect || column.isVirtual || column.isVirtualProperty) {
             return false
         }
         if (this.dataSource.driver.spatialTypes.includes(column.type)) {
@@ -3088,6 +3115,18 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             (DriverUtils.isPostgresFamily(this.dataSource.driver) ||
                 this.dataSource.driver.options.type === "cockroachdb") &&
             SelectQueryBuilder.POSTGRES_UNCOMPARABLE_TYPES.has(type)
+        ) {
+            return false
+        }
+        if (
+            this.dataSource.driver.options.type === "oracle" &&
+            SelectQueryBuilder.ORACLE_UNCOMPARABLE_TYPES.has(type)
+        ) {
+            return false
+        }
+        if (
+            this.dataSource.driver.options.type === "mssql" &&
+            SelectQueryBuilder.MSSQL_UNCOMPARABLE_TYPES.has(type)
         ) {
             return false
         }

@@ -265,6 +265,7 @@ describe("view entity > joined pagination edge cases", () => {
                 .createQueryBuilder()
                 .select("post.id", "id")
                 .addSelect("post.name", "name")
+                .addSelect("post.name", "secret")
                 .addSelect("category.name", "categoryName")
                 .from(EdgePost, "post")
                 .leftJoin(
@@ -279,6 +280,9 @@ describe("view entity > joined pagination edge cases", () => {
 
         @ViewColumn()
         name: string
+
+        @Column({ select: false })
+        secret: string
 
         @ViewColumn()
         categoryName: string | null
@@ -296,6 +300,14 @@ describe("view entity > joined pagination edge cases", () => {
             disabledDrivers: ["spanner"],
             entities: [EdgeCategory, EdgePost, EdgePostView],
         })
+
+        for (const dataSource of dataSources) {
+            const upperNameMetadata = dataSource
+                .getMetadata(EdgePostView)
+                .columns.find((col) => col.propertyName === "upperName")!
+            upperNameMetadata.query = (alias) =>
+                `UPPER(${alias}.${dataSource.driver.escape("name")})`
+        }
     })
     beforeEach(() => reloadTestingDatabases(dataSources))
     after(() => closeTestingConnections(dataSources))
@@ -383,5 +395,108 @@ describe("view entity > joined pagination edge cases", () => {
 
         expect(keyColumns.map((col) => col.databaseName)).to.deep.equal(["id"])
         expect(countExpr).to.not.include("payload")
+    })
+
+    it("should not expose select: false columns on view entities in unpaginated or paginated queries", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const category = new EdgeCategory()
+                category.name = "Cars"
+                await dataSource.manager.save(category)
+
+                const post = new EdgePost()
+                post.name = "About BMW"
+                post.categoryId = category.id
+                await dataSource.manager.save(post)
+
+                const { entities, raw } = await dataSource
+                    .createQueryBuilder(EdgePostView, "v")
+                    .getRawAndEntities()
+
+                expect(entities).to.have.length(1)
+                expect(entities[0].secret).to.be.undefined
+                expect(raw[0]).to.not.have.property("v_secret")
+
+                const paginated = await dataSource
+                    .createQueryBuilder(EdgePostView, "v")
+                    .leftJoin(EdgeCategory, "cat", "cat.name = v.categoryName")
+                    .orderBy("v.id", "ASC")
+                    .take(1)
+                    .getRawAndEntities()
+
+                expect(paginated.entities).to.have.length(1)
+                expect(paginated.entities[0].secret).to.be.undefined
+                expect(paginated.raw[0]).to.not.have.property("v_secret")
+            }),
+        ))
+
+    it("should preserve caller projection in grouped unpaginated view queries", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const category = new EdgeCategory()
+                category.name = "Cars"
+                await dataSource.manager.save(category)
+
+                const post1 = new EdgePost()
+                post1.name = "About BMW"
+                post1.categoryId = category.id
+                await dataSource.manager.save(post1)
+
+                const post2 = new EdgePost()
+                post2.name = "About Audi"
+                post2.categoryId = category.id
+                await dataSource.manager.save(post2)
+
+                const { raw } = await dataSource
+                    .createQueryBuilder(EdgePostView, "v")
+                    .select("v.categoryName", "categoryName")
+                    .addSelect("COUNT(*)", "postCount")
+                    .groupBy("v.categoryName")
+                    .getRawAndEntities()
+
+                expect(raw).to.have.length(1)
+                expect(Number(raw[0].postCount)).to.equal(2)
+            }),
+        ))
+
+    it("should exclude non-comparable oracle lob columns from distinct key selection", async () => {
+        @ViewEntity({
+            name: "oracle_clob_view",
+            expression: "SELECT 1 AS id, TO_CLOB('body') AS body FROM DUAL",
+        })
+        class OracleClobView {
+            @ViewColumn()
+            id: number
+
+            @Column({ type: "clob" })
+            body: string
+        }
+
+        const oracleDataSource = new DataSource({
+            type: "oracle",
+            entities: [OracleClobView],
+        })
+        await (
+            oracleDataSource as unknown as { buildMetadatas(): Promise<void> }
+        ).buildMetadatas()
+
+        const qb = oracleDataSource
+            .createQueryBuilder(OracleClobView, "v")
+            .leftJoin("other", "o", "1 = 1")
+            .take(1)
+        const metadata = oracleDataSource.getMetadata(OracleClobView)
+        const keyColumns = (
+            qb as unknown as {
+                getDistinctKeyColumns(m: typeof metadata): {
+                    databaseName: string
+                }[]
+            }
+        ).getDistinctKeyColumns(metadata)
+        const countExpr = (
+            qb as unknown as { computeCountExpression(): string }
+        ).computeCountExpression()
+
+        expect(keyColumns.map((col) => col.databaseName)).to.deep.equal(["id"])
+        expect(countExpr).to.not.include("body")
     })
 })
