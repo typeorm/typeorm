@@ -1267,6 +1267,16 @@ export class PostgresDriver implements Driver {
         const columnDefault = this.lowerDefaultValueIfNecessary(
             this.normalizeDefault(columnMetadata),
         )
+        if (
+            typeof columnMetadata.default === "function" &&
+            columnDefault !== undefined &&
+            typeof tableColumn.default === "string"
+        ) {
+            return (
+                DriverUtils.normalizeDefaultExpression(columnDefault) ===
+                DriverUtils.normalizeDefaultExpression(tableColumn.default)
+            )
+        }
         return columnDefault === tableColumn.default
     }
 
