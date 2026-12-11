@@ -157,6 +157,98 @@ export class DriverUtils {
         return newAlias
     }
 
+    /**
+     * Normalizes a default expression for comparison with the form reported
+     * back by PostgreSQL-compatible databases. Those databases lowercase
+     * unquoted identifiers, wrap the whole expression in parentheses, add
+     * parentheses around numeric literals and append type casts, so an
+     * expression such as `EXTRACT(EPOCH FROM now()) * 1000` is reported as
+     * `(extract(epoch from now()) * (1000)::numeric)`. Quoted literals are
+     * left untouched.
+     *
+     * @param value Default expression to normalize.
+     * @returns The normalized expression.
+     */
+    static normalizeDefaultExpression(value: string): string {
+        const segments: { text: string; quoted: boolean }[] = []
+        let current = ""
+        let quoted = false
+        for (let i = 0; i < value.length; i++) {
+            const char = value[i]
+            if (char === "'") {
+                if (quoted && value[i + 1] === "'") {
+                    current += "''"
+                    i++
+                    continue
+                }
+                current += char
+                segments.push({ text: current, quoted })
+                current = ""
+                quoted = !quoted
+            } else {
+                current += char
+            }
+        }
+        segments.push({ text: current, quoted })
+
+        let normalized = segments
+            .map((segment) => {
+                if (segment.quoted) return segment.text
+                return segment.text
+                    .toLowerCase()
+                    .replaceAll(
+                        /::\s*[a-z_][\w]*(?:\.[a-z_][\w]*)?(?:\[\])?/g,
+                        "",
+                    )
+                    .replaceAll(/\s+/g, " ")
+            })
+            .join("")
+            .trim()
+
+        // Remove parentheses around numeric literals, repeatedly for
+        // nested forms such as `((1000))`.
+        let previous: string
+        do {
+            previous = normalized
+            normalized = normalized.replaceAll(
+                /\(\s*(\d+(?:\.\d+)?)\s*\)/g,
+                "$1",
+            )
+        } while (normalized !== previous)
+
+        // Remove parentheses wrapping the whole expression.
+        while (
+            normalized.startsWith("(") &&
+            normalized.endsWith(")") &&
+            DriverUtils.hasMatchingOuterParens(normalized)
+        ) {
+            normalized = normalized.slice(1, -1).trim()
+        }
+
+        return normalized
+    }
+
+    private static hasMatchingOuterParens(value: string): boolean {
+        let depth = 0
+        let quoted = false
+        for (let i = 0; i < value.length; i++) {
+            const char = value[i]
+            if (char === "'") {
+                if (quoted && value[i + 1] === "'") {
+                    i++
+                    continue
+                }
+                quoted = !quoted
+            } else if (!quoted && char === "(") {
+                depth++
+            } else if (!quoted && char === ")") {
+                depth--
+                if (depth === 0 && i !== value.length - 1) return false
+            }
+        }
+        return depth === 0
+    }
+
     // -------------------------------------------------------------------------
     // Private Static Methods
     // -------------------------------------------------------------------------
