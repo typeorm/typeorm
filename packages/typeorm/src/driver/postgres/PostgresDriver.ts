@@ -1264,16 +1264,19 @@ export class PostgresDriver implements Driver {
             return this.compareJsonDefaults(columnMetadata, tableColumn)
         }
 
-        const columnDefault = this.lowerDefaultValueIfNecessary(
-            this.normalizeDefault(columnMetadata),
-        )
+        const rawColumnDefault = this.normalizeDefault(columnMetadata)
+        const columnDefault =
+            this.lowerDefaultValueIfNecessary(rawColumnDefault)
         if (
             typeof columnMetadata.default === "function" &&
-            columnDefault !== undefined &&
+            rawColumnDefault !== undefined &&
             typeof tableColumn.default === "string"
         ) {
+            // normalizeDefaultExpression lowercases unquoted text itself,
+            // so it receives the raw value: lowercasing first would also
+            // fold double-quoted identifiers, whose case is significant.
             return (
-                DriverUtils.normalizeDefaultExpression(columnDefault) ===
+                DriverUtils.normalizeDefaultExpression(rawColumnDefault) ===
                 DriverUtils.normalizeDefaultExpression(tableColumn.default)
             )
         }

@@ -96,6 +96,54 @@ describe("default expression comparison", () => {
                     changedColumns(type, "'a::numeric'", () => "'a::numeric'"),
                 ).to.equal(0)
             })
+
+            it("still reports a value-changing cast as changed", () => {
+                expect(
+                    changedColumns(
+                        type,
+                        "sqrt(random())",
+                        () => "sqrt(random()::int)",
+                    ),
+                ).to.equal(1)
+                expect(
+                    changedColumns(
+                        type,
+                        "sqrt(random()::int)",
+                        () => "sqrt(random()::int)",
+                    ),
+                ).to.equal(0)
+            })
+
+            it("keeps parentheses inside text defaults", () => {
+                expect(
+                    changedColumns(type, "'1000'", () => "'(1000)'"),
+                ).to.equal(1)
+                expect(
+                    changedColumns(type, "'(1000)'", () => "'(1000)'"),
+                ).to.equal(0)
+            })
+
+            it("keeps the case of double-quoted identifiers", () => {
+                expect(
+                    changedColumns(type, '"myfunc"()', () => '"MyFunc"()'),
+                ).to.equal(1)
+                expect(
+                    changedColumns(type, '"MyFunc"()', () => '"MyFunc"()'),
+                ).to.equal(0)
+            })
+
+            it("ignores casts the database appends to literals", () => {
+                expect(
+                    changedColumns(
+                        type,
+                        "'foo'::character varying",
+                        () => "'foo'",
+                    ),
+                ).to.equal(0)
+                expect(
+                    changedColumns(type, "(1000)::bigint", () => "1000"),
+                ).to.equal(0)
+            })
         })
     }
 })

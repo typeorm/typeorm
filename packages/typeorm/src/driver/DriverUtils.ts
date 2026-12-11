@@ -161,60 +161,90 @@ export class DriverUtils {
      * Normalizes a default expression for comparison with the form reported
      * back by PostgreSQL-compatible databases. Those databases lowercase
      * unquoted identifiers, wrap the whole expression in parentheses, add
-     * parentheses around numeric literals and append type casts, so an
-     * expression such as `EXTRACT(EPOCH FROM now()) * 1000` is reported as
-     * `(extract(epoch from now()) * (1000)::numeric)`. Quoted literals are
-     * left untouched.
+     * parentheses around numeric literals and append type casts to
+     * literals, so an expression such as
+     * `EXTRACT(EPOCH FROM now()) * 1000` is reported as
+     * `(extract(epoch from now()) * (1000)::numeric)`. Only casts on
+     * numeric and quoted literals are removed: a cast on any other operand
+     * can change the value, as in `sqrt(random()::int)`, so it is kept.
+     * Quoted literals and double-quoted identifiers are left untouched,
+     * since their contents and case are significant.
      *
      * @param value Default expression to normalize.
      * @returns The normalized expression.
      */
     static normalizeDefaultExpression(value: string): string {
-        const segments: { text: string; quoted: boolean }[] = []
+        const segments: { text: string; quote: string | null }[] = []
         let current = ""
-        let quoted = false
+        let quote: string | null = null
         for (let i = 0; i < value.length; i++) {
             const char = value[i]
-            if (char === "'") {
-                if (quoted && value[i + 1] === "'") {
-                    current += "''"
-                    i++
-                    continue
-                }
+            if (quote !== null) {
                 current += char
-                segments.push({ text: current, quoted })
-                current = ""
-                quoted = !quoted
+                if (char === quote) {
+                    if (value[i + 1] === quote) {
+                        current += quote
+                        i++
+                    } else {
+                        segments.push({ text: current, quote })
+                        current = ""
+                        quote = null
+                    }
+                }
+            } else if (char === "'" || char === '"') {
+                if (current) segments.push({ text: current, quote: null })
+                current = char
+                quote = char
             } else {
                 current += char
             }
         }
-        segments.push({ text: current, quoted })
+        if (current) segments.push({ text: current, quote })
+
+        // A type name as it can appear after `::`, including schema
+        // qualification, length or precision modifiers, multi-word names
+        // such as `character varying` or `timestamp without time zone`,
+        // and an array suffix.
+        const typeName =
+            "[a-z_][\\w]*(?:\\s*\\.\\s*[a-z_][\\w]*)?" +
+            "(?:\\s*\\(\\s*\\d+(?:\\s*,\\s*\\d+)?\\s*\\))?" +
+            "(?:\\s+(?:varying|precision|with\\s+time\\s+zone|" +
+            "without\\s+time\\s+zone))?(?:\\s*\\[\\s*\\])?"
+        const literalCast = new RegExp(
+            "(\\(\\s*\\d+(?:\\.\\d+)?\\s*\\)|" +
+                "\\b\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?)\\s*::\\s*" +
+                typeName,
+            "g",
+        )
+        const quotedLiteralCast = new RegExp("^(\\s*\\))?\\s*::\\s*" + typeName)
 
         let normalized = segments
-            .map((segment) => {
-                if (segment.quoted) return segment.text
-                return segment.text
-                    .toLowerCase()
-                    .replaceAll(
-                        /::\s*[a-z_][\w]*(?:\.[a-z_][\w]*)?(?:\[\])?/g,
-                        "",
-                    )
+            .map((segment, index) => {
+                if (segment.quote !== null) return segment.text
+                let text = segment.text.toLowerCase()
+                // A cast directly after a quoted literal, as in
+                // `'foo'::character varying`, was appended by the
+                // database. Casts after double-quoted identifiers are
+                // kept, since they apply to a named value.
+                if (segments[index - 1]?.quote === "'") {
+                    text = text.replace(quotedLiteralCast, "$1")
+                }
+                text = text
+                    .replaceAll(literalCast, "$1")
                     .replaceAll(/\s+/g, " ")
+                // Remove parentheses around numeric literals, repeatedly
+                // for nested forms such as `((1000))`. This only runs on
+                // unquoted text, so a text default such as `'(1000)'`
+                // keeps its parentheses.
+                let previous: string
+                do {
+                    previous = text
+                    text = text.replaceAll(/\(\s*(\d+(?:\.\d+)?)\s*\)/g, "$1")
+                } while (text !== previous)
+                return text
             })
             .join("")
             .trim()
-
-        // Remove parentheses around numeric literals, repeatedly for
-        // nested forms such as `((1000))`.
-        let previous: string
-        do {
-            previous = normalized
-            normalized = normalized.replaceAll(
-                /\(\s*(\d+(?:\.\d+)?)\s*\)/g,
-                "$1",
-            )
-        } while (normalized !== previous)
 
         // Remove parentheses wrapping the whole expression.
         while (
@@ -230,18 +260,22 @@ export class DriverUtils {
 
     private static hasMatchingOuterParens(value: string): boolean {
         let depth = 0
-        let quoted = false
+        let quote: string | null = null
         for (let i = 0; i < value.length; i++) {
             const char = value[i]
-            if (char === "'") {
-                if (quoted && value[i + 1] === "'") {
-                    i++
-                    continue
+            if (quote !== null) {
+                if (char === quote) {
+                    if (value[i + 1] === quote) {
+                        i++
+                    } else {
+                        quote = null
+                    }
                 }
-                quoted = !quoted
-            } else if (!quoted && char === "(") {
+            } else if (char === "'" || char === '"') {
+                quote = char
+            } else if (char === "(") {
                 depth++
-            } else if (!quoted && char === ")") {
+            } else if (char === ")") {
                 depth--
                 if (depth === 0 && i !== value.length - 1) return false
             }
