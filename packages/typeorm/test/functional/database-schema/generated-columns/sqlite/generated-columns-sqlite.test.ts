@@ -80,6 +80,28 @@ describe("database schema > generated columns > sqlite", () => {
             }),
         ))
 
+    it("should use the expression from the migration when renaming a column", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await using queryRunner = dataSource.createQueryRunner()
+                await queryRunner.dropTable("post")
+                await queryRunner.query(`CREATE TABLE post (
+                    label text,
+                    storedFullName text AS (upper(label) || ' label') STORED
+                )`)
+                await queryRunner.query(
+                    "INSERT INTO post (label) VALUES ('old')",
+                )
+
+                const [post] = await queryRunner.getTables(["post"])
+                await queryRunner.renameColumn(post, "label", "title")
+                await queryRunner.query("UPDATE post SET title = 'new'")
+                expect(
+                    await queryRunner.query("SELECT * FROM post"),
+                ).to.deep.equal([{ title: "new", storedFullName: "NEW label" }])
+            }),
+        ))
+
     it("should restore each table definition when reverting changes without metadata", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
@@ -96,6 +118,7 @@ describe("database schema > generated columns > sqlite", () => {
                 queryRunner.enableSqlMemory()
                 try {
                     await queryRunner.dropForeignKeys(item, item.foreignKeys)
+                    await queryRunner.renameColumn(item, "postId", "parentId")
                     await queryRunner.addColumn(
                         item,
                         new TableColumn({
@@ -109,7 +132,7 @@ describe("database schema > generated columns > sqlite", () => {
                     await queryRunner.executeMemoryUpSql()
                     expect(
                         await queryRunner.query("SELECT * FROM item"),
-                    ).to.deep.equal([{ postId: null, qty: 4, note: null }])
+                    ).to.deep.equal([{ parentId: null, qty: 4, note: null }])
                     await queryRunner.executeMemoryDownSql()
                 } finally {
                     queryRunner.disableSqlMemory()

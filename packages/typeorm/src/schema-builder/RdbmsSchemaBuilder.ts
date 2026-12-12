@@ -374,6 +374,36 @@ export class RdbmsSchemaBuilder implements SchemaBuilder {
             this.dataSource.logger.logSchemaBuild(
                 `renaming column "${renamedTableColumns[0].name}" in "${table.name}" to "${renamedColumn.name}"`,
             )
+
+            // SQLite rebuilds the table for a rename. Supply missing generated
+            // expressions here so they refer to the new column names.
+            if (DriverUtils.isSQLiteFamily(this.dataSource.driver)) {
+                const changes = [
+                    {
+                        oldColumn: renamedTableColumns[0],
+                        newColumn: renamedColumn,
+                    },
+                ]
+                for (const column of table.columns) {
+                    if (
+                        !column.generatedType ||
+                        column.asExpression ||
+                        column === renamedTableColumns[0]
+                    )
+                        continue
+                    const target = metadata.findColumnWithDatabaseName(
+                        column.name,
+                    )
+                    if (!target?.asExpression) continue
+                    const updated = column.clone()
+                    updated.asExpression = target.asExpression
+                    changes.push({ oldColumn: column, newColumn: updated })
+                }
+                if (changes.length > 1) {
+                    await this.queryRunner.changeColumns(table, changes)
+                    continue
+                }
+            }
             await this.queryRunner.renameColumn(
                 table,
                 renamedTableColumns[0],

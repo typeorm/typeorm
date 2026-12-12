@@ -646,6 +646,30 @@ export abstract class AbstractSqliteQueryRunner
                 `Column "${oldTableColumnOrName}" was not found in the "${table.name}" table.`,
             )
 
+        // When the expression is only in the database, let SQLite rename
+        // its column references using the schema at this point in the migration.
+        if (
+            !this.sqlMemoryMode &&
+            typeof newTableColumnOrName === "string" &&
+            this.tablesWithoutMetadata.has(table)
+        ) {
+            this.ensureGeneratedColumnMetadata(table)
+            const rename = (from: string, to: string) =>
+                new Query(
+                    `ALTER TABLE ${this.escapePath(table.name)} RENAME COLUMN ${this.driver.escape(from)} TO ${this.driver.escape(to)}`,
+                )
+            await this.executeQueries(
+                rename(oldColumn.name, newTableColumnOrName),
+                rename(newTableColumnOrName, oldColumn.name),
+            )
+            const [updated] = await this.loadTables([table.name])
+            this.replaceCachedTable(table, updated)
+            const sql = this.tablesWithoutMetadata.get(updated)
+            if (sql) this.tablesWithoutMetadata.set(table, sql)
+            else this.tablesWithoutMetadata.delete(table)
+            return
+        }
+
         let newColumn: TableColumn
         if (InstanceChecker.isTableColumn(newTableColumnOrName)) {
             newColumn = newTableColumnOrName
@@ -800,28 +824,6 @@ export abstract class AbstractSqliteQueryRunner
                     changedTable.columns.indexOf(originalColumn)
                 ] = changedColumnSet.newColumn
         })
-
-        // A recovered expression can still refer to the old column name.
-        // Apply the entity's expression in the same rebuild as the rename.
-        const renamed = changedColumns.find(
-            ({ oldColumn, newColumn }) => oldColumn.name !== newColumn.name,
-        )
-        if (renamed && this.tablesWithoutMetadata.has(table)) {
-            const entity = this.dataSource.entityMetadatas.find(
-                (metadata) =>
-                    metadata.tablePath === table.name &&
-                    metadata.findColumnWithDatabaseName(renamed.newColumn.name),
-            )
-            for (const column of changedTable.columns) {
-                if (!column.generatedType || column.asExpression) continue
-                const target = entity?.findColumnWithDatabaseName(column.name)
-                if (target?.asExpression)
-                    column.asExpression = target.asExpression
-            }
-            if (!renamed.oldColumn.generatedType) {
-                this.ensureGeneratedColumnMetadata(changedTable)
-            }
-        }
 
         await this.recreateTable(changedTable, table)
     }
