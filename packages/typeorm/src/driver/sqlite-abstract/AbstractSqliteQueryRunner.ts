@@ -801,6 +801,28 @@ export abstract class AbstractSqliteQueryRunner
                 ] = changedColumnSet.newColumn
         })
 
+        // A recovered expression can still refer to the old column name.
+        // Apply the entity's expression in the same rebuild as the rename.
+        const renamed = changedColumns.find(
+            ({ oldColumn, newColumn }) => oldColumn.name !== newColumn.name,
+        )
+        if (renamed && this.tablesWithoutMetadata.has(table)) {
+            const entity = this.dataSource.entityMetadatas.find(
+                (metadata) =>
+                    metadata.tablePath === table.name &&
+                    metadata.findColumnWithDatabaseName(renamed.newColumn.name),
+            )
+            for (const column of changedTable.columns) {
+                if (!column.generatedType || column.asExpression) continue
+                const target = entity?.findColumnWithDatabaseName(column.name)
+                if (target?.asExpression)
+                    column.asExpression = target.asExpression
+            }
+            if (!renamed.oldColumn.generatedType) {
+                this.ensureGeneratedColumnMetadata(changedTable)
+            }
+        }
+
         await this.recreateTable(changedTable, table)
     }
 

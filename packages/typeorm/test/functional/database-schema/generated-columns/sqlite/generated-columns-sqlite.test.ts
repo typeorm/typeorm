@@ -34,25 +34,49 @@ describe("database schema > generated columns > sqlite", () => {
         ))
 
     // Regression for #13174
-    it("should plan changes without losing generated columns when metadata is missing", () =>
+    it("should preserve generated columns when renaming their input without metadata", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
                 await using queryRunner = dataSource.createQueryRunner()
-                await queryRunner.dropTable("typeorm_metadata")
-                const [post] = await queryRunner.query(
-                    `SELECT sql FROM sqlite_master WHERE name = 'post'`,
+                await queryRunner.query(
+                    `INSERT INTO post (title, useTitle, firstName, lastName)
+                     VALUES ('Post', 0, 'Ada', 'Lovelace')`,
                 )
-
+                await queryRunner.query(
+                    "ALTER TABLE post RENAME COLUMN firstName TO oldFirstName",
+                )
+                const [metadata] = await queryRunner.getTables([
+                    "typeorm_metadata",
+                ])
+                await queryRunner.dropTable(metadata)
                 const plan = await dataSource.driver.createSchemaBuilder().log()
-                expect(plan.upQueries).not.to.be.empty
-                expect(plan.downQueries.map(({ query }) => query)).to.include(
-                    post.sql,
-                )
 
                 await expect(
                     queryRunner.renameColumn("post", "title", "subject"),
                 ).to.be.rejectedWith("without metadata for generated column")
                 expect(await queryRunner.hasColumn("post", "title")).to.be.true
+
+                await queryRunner.createTable(metadata)
+                for (const step of plan.upQueries) {
+                    await queryRunner.query(step.query, step.parameters)
+                }
+                expect(
+                    await queryRunner.query(
+                        "SELECT firstName, storedFullName FROM post",
+                    ),
+                ).to.deep.equal([
+                    { firstName: "Ada", storedFullName: "Ada Lovelace" },
+                ])
+
+                for (const step of plan.downQueries.reverse()) {
+                    await queryRunner.query(step.query, step.parameters)
+                }
+                await queryRunner.query(
+                    "UPDATE post SET oldFirstName = 'Augusta'",
+                )
+                expect(
+                    await queryRunner.query("SELECT virtualFullName FROM post"),
+                ).to.deep.equal([{ virtualFullName: "Augusta Lovelace" }])
             }),
         ))
 
