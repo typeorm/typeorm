@@ -39,6 +39,9 @@ export abstract class AbstractSqliteQueryRunner
 
     protected transactionPromise: Promise<any> | null = null
 
+    // A down migration needs the original DDL when the generated expressions are unknown.
+    private readonly tablesWithoutMetadata = new WeakMap<Table, string>()
+
     // -------------------------------------------------------------------------
     // Constructor
     // -------------------------------------------------------------------------
@@ -394,6 +397,7 @@ export abstract class AbstractSqliteQueryRunner
         const table = InstanceChecker.isTable(tableOrName)
             ? tableOrName
             : await this.getCachedTable(tableOrName)
+        this.ensureGeneratedColumnMetadata(table)
         const upQueries: Query[] = []
         const downQueries: Query[] = []
 
@@ -486,6 +490,7 @@ export abstract class AbstractSqliteQueryRunner
         const oldTable = InstanceChecker.isTable(oldTableOrName)
             ? oldTableOrName
             : await this.getCachedTable(oldTableOrName)
+        this.ensureGeneratedColumnMetadata(oldTable)
         const newTable = oldTable.clone()
 
         newTable.name = newTableName
@@ -1556,7 +1561,7 @@ export abstract class AbstractSqliteQueryRunner
             return []
         }
 
-        let hasMetadataTable: Promise<boolean> | undefined
+        let metadataColumns: Promise<ObjectLiteral[]> | undefined
 
         // create table schemas for loaded tables
         return Promise.all(
@@ -1645,23 +1650,26 @@ export abstract class AbstractSqliteQueryRunner
                             tableColumn.generatedType =
                                 dbColumn["hidden"] === 2 ? "VIRTUAL" : "STORED"
 
-                            const asExpressionQuery =
-                                this.selectTypeormMetadataSql({
-                                    table: table.name,
-                                    type: MetadataTableType.GENERATED_COLUMN,
-                                    name: tableColumn.name,
-                                })
-
-                            hasMetadataTable ??= this.hasTable(
+                            metadataColumns ??= this.loadPragmaRecords(
                                 this.getTypeormMetadataTableName(),
+                                "table_xinfo",
                             )
-                            const results = (await hasMetadataTable)
-                                ? await this.query(
-                                      asExpressionQuery.query,
-                                      asExpressionQuery.parameters,
-                                  )
-                                : []
-                            tableColumn.asExpression = results[0]?.value ?? ""
+                            if ((await metadataColumns).length) {
+                                const { query, parameters } =
+                                    this.selectTypeormMetadataSql({
+                                        table: table.name,
+                                        type: MetadataTableType.GENERATED_COLUMN,
+                                        name: tableColumn.name,
+                                    })
+                                const results = await this.query(
+                                    query,
+                                    parameters,
+                                )
+                                tableColumn.asExpression =
+                                    results[0]?.value ?? ""
+                            } else {
+                                this.tablesWithoutMetadata.set(table, tableSql)
+                            }
                         }
 
                         if (tableColumn.type === "varchar") {
@@ -2224,11 +2232,29 @@ export abstract class AbstractSqliteQueryRunner
         return c
     }
 
+    private ensureGeneratedColumnMetadata(table: Table): void {
+        const column = table.columns.find(
+            (column) =>
+                column.generatedType && column.asExpression === undefined,
+        )
+        if (column) {
+            throw new TypeORMError(
+                `Cannot alter "${table.name}" without metadata for generated column "${column.name}".`,
+            )
+        }
+    }
+
     protected async recreateTable(
         newTable: Table,
         oldTable: Table,
         migrateData = true,
     ): Promise<void> {
+        const originalSql = this.tablesWithoutMetadata.get(oldTable)
+        if (!this.sqlMemoryMode || !originalSql) {
+            this.ensureGeneratedColumnMetadata(oldTable)
+        }
+        this.ensureGeneratedColumnMetadata(newTable)
+
         const upQueries: Query[] = []
         const downQueries: Query[] = []
 
@@ -2306,7 +2332,11 @@ export abstract class AbstractSqliteQueryRunner
 
         // drop old table
         upQueries.push(this.dropTableSql(oldTable))
-        downQueries.push(this.createTableSql(oldTable, true))
+        downQueries.push(
+            originalSql
+                ? new Query(originalSql)
+                : this.createTableSql(oldTable, true),
+        )
 
         // rename old table
         upQueries.push(

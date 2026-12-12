@@ -34,21 +34,25 @@ describe("database schema > generated columns > sqlite", () => {
         ))
 
     // Regression for #13174
-    it("should load generated columns without a metadata table", () =>
+    it("should plan changes without losing generated columns when metadata is missing", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
                 await using queryRunner = dataSource.createQueryRunner()
                 await queryRunner.dropTable("typeorm_metadata")
-                const table = await queryRunner.getTable("post")
+                const [post] = await queryRunner.query(
+                    `SELECT sql FROM sqlite_master WHERE name = 'post'`,
+                )
 
-                expect(table!.findColumnByName("virtualFullName")).to.include({
-                    generatedType: "VIRTUAL",
-                    asExpression: "",
-                })
-                expect(table!.findColumnByName("storedFullName")).to.include({
-                    generatedType: "STORED",
-                    asExpression: "",
-                })
+                const plan = await dataSource.driver.createSchemaBuilder().log()
+                expect(plan.upQueries).not.to.be.empty
+                expect(plan.downQueries.map(({ query }) => query)).to.include(
+                    post.sql,
+                )
+
+                await expect(
+                    queryRunner.renameColumn("post", "title", "subject"),
+                ).to.be.rejectedWith("without metadata for generated column")
+                expect(await queryRunner.hasColumn("post", "title")).to.be.true
             }),
         ))
 
