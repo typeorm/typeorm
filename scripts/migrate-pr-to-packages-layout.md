@@ -25,7 +25,7 @@ rather than moved: see the table below.
 | `ormconfig.sample.json`                           | `packages/typeorm/`               |
 | `eslint.config.mjs`                               | `packages/typeorm/`               |
 
-The repository root keeps `docs/`, `docker/`, `docker-compose.yml`,
+The repository root keeps `docker/`, `docker-compose.yml`,
 `resources/`, the markdown files and the shared tooling config. A new root
 `package.json` holds the workspace and delegates `compile`, `package`, `test`
 and `typecheck` to `packages/typeorm`.

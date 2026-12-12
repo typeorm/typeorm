@@ -1,6 +1,5 @@
 packages:
     - "apps/*"
-    - "docs"
     - "packages/*"
 allowBuilds:
     "@sap/hana-client": false
