@@ -653,16 +653,25 @@ export abstract class AbstractSqliteQueryRunner
             typeof newTableColumnOrName === "string" &&
             this.tablesWithoutMetadata.has(table)
         ) {
-            this.ensureGeneratedColumnMetadata(table)
             const rename = (from: string, to: string) =>
                 new Query(
                     `ALTER TABLE ${this.escapePath(table.name)} RENAME COLUMN ${this.driver.escape(from)} TO ${this.driver.escape(to)}`,
                 )
-            await this.executeQueries(
-                rename(oldColumn.name, newTableColumnOrName),
-                rename(newTableColumnOrName, oldColumn.name),
-            )
-            const [updated] = await this.loadTables([table.name])
+            const updated = await this.manager.transaction(async () => {
+                await this.executeQueries(
+                    rename(oldColumn.name, newTableColumnOrName),
+                    rename(newTableColumnOrName, oldColumn.name),
+                )
+                const [updated] = await this.loadTables([table.name])
+                const sql = this.tablesWithoutMetadata.get(updated)
+                if (sql)
+                    await this.refreshGeneratedColumnMetadata(
+                        table,
+                        updated,
+                        sql,
+                    )
+                return updated
+            })
             this.replaceCachedTable(table, updated)
             const sql = this.tablesWithoutMetadata.get(updated)
             if (sql) this.tablesWithoutMetadata.set(table, sql)
@@ -2255,6 +2264,43 @@ export abstract class AbstractSqliteQueryRunner
         }
 
         return c
+    }
+
+    private async refreshGeneratedColumnMetadata(
+        table: Table,
+        updated: Table,
+        sql: string,
+    ): Promise<void> {
+        // RENAME COLUMN preserves column order and rewrites expressions in SQLite.
+        // Update only the records that existed before the rename.
+        const expressions = this.getGeneratedExpressions(sql)
+        for (const [index, column] of table.columns.entries()) {
+            if (!column.generatedType || !column.asExpression) continue
+            const renamed = updated.columns[index]
+            const expression = expressions[index]
+            if (!expression) {
+                throw new TypeORMError(
+                    `Cannot read the expression for generated column "${renamed.name}" in "${table.name}".`,
+                )
+            }
+            if (
+                renamed.name === column.name &&
+                expression === column.asExpression
+            )
+                continue
+            const update = (from: string, name: string, value: string) =>
+                this.updateTypeormMetadataSql({
+                    table: table.name,
+                    type: MetadataTableType.GENERATED_COLUMN,
+                    name: from,
+                    valueToSet: { name, value },
+                })
+            await this.executeQueries(
+                update(column.name, renamed.name, expression),
+                update(renamed.name, column.name, column.asExpression),
+            )
+            renamed.asExpression = expression
+        }
     }
 
     private getGeneratedExpressions(sql: string): string[] {

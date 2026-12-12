@@ -42,19 +42,21 @@ describe("database schema > generated columns > sqlite", () => {
                     `INSERT INTO post (title, useTitle, firstName, lastName)
                      VALUES ('Post', 0, 'Ada', 'Lovelace')`,
                 )
-                await queryRunner.query(
-                    "ALTER TABLE post RENAME COLUMN firstName TO oldFirstName",
-                )
                 const [metadata] = await queryRunner.getTables([
                     "typeorm_metadata",
                 ])
                 await queryRunner.dropTable(metadata)
+                await queryRunner.renameColumn(
+                    "post",
+                    "firstName",
+                    "oldFirstName",
+                )
                 const plan = await dataSource.driver.createSchemaBuilder().log()
 
                 await expect(
-                    queryRunner.renameColumn("post", "title", "subject"),
+                    queryRunner.renameTable("post", "article"),
                 ).to.be.rejectedWith("without metadata for generated column")
-                expect(await queryRunner.hasColumn("post", "title")).to.be.true
+                expect(await queryRunner.hasTable("post")).to.be.true
 
                 await queryRunner.createTable(metadata)
                 for (const step of plan.upQueries) {
@@ -87,18 +89,28 @@ describe("database schema > generated columns > sqlite", () => {
                 await queryRunner.dropTable("post")
                 await queryRunner.query(`CREATE TABLE post (
                     label text,
+                    size integer AS (length(label)) VIRTUAL,
                     storedFullName text AS (upper(label) || ' label') STORED
                 )`)
                 await queryRunner.query(
                     "INSERT INTO post (label) VALUES ('old')",
                 )
 
+                await queryRunner.query(`INSERT INTO typeorm_metadata ("type", "table", "name", "value")
+                    VALUES ('GENERATED_COLUMN', 'post', 'size', 'length(label)')`)
                 const [post] = await queryRunner.getTables(["post"])
                 await queryRunner.renameColumn(post, "label", "title")
+                expect(
+                    await queryRunner.query(
+                        `SELECT value FROM typeorm_metadata WHERE "table" = 'post'`,
+                    ),
+                ).to.deep.equal([{ value: 'length("title")' }])
                 await queryRunner.query("UPDATE post SET title = 'new'")
                 expect(
                     await queryRunner.query("SELECT * FROM post"),
-                ).to.deep.equal([{ title: "new", storedFullName: "NEW label" }])
+                ).to.deep.equal([
+                    { title: "new", size: 3, storedFullName: "NEW label" },
+                ])
             }),
         ))
 

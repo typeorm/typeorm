@@ -385,12 +385,13 @@ export class RdbmsSchemaBuilder implements SchemaBuilder {
                     },
                 ]
                 for (const column of table.columns) {
-                    if (
-                        !column.generatedType ||
-                        column.asExpression ||
-                        column === renamedTableColumns[0]
-                    )
+                    if (!column.generatedType || column.asExpression) continue
+                    if (column === renamedTableColumns[0]) {
+                        renamedColumn.asExpression =
+                            renamedMetadataColumns[0].asExpression ??
+                            column.asExpression
                         continue
+                    }
                     const target = metadata.findColumnWithDatabaseName(
                         column.name,
                     )
