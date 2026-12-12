@@ -33,6 +33,25 @@ describe("database schema > generated columns > sqlite", () => {
             }),
         ))
 
+    // Regression for #13174
+    it("should load generated columns without a metadata table", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await using queryRunner = dataSource.createQueryRunner()
+                await queryRunner.dropTable("typeorm_metadata")
+                const table = await queryRunner.getTable("post")
+
+                expect(table!.findColumnByName("virtualFullName")).to.include({
+                    generatedType: "VIRTUAL",
+                    asExpression: "",
+                })
+                expect(table!.findColumnByName("storedFullName")).to.include({
+                    generatedType: "STORED",
+                    asExpression: "",
+                })
+            }),
+        ))
+
     it("should create table with generated columns", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {

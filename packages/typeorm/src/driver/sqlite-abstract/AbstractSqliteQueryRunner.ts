@@ -1556,6 +1556,8 @@ export abstract class AbstractSqliteQueryRunner
             return []
         }
 
+        let hasMetadataTable: Promise<boolean> | undefined
+
         // create table schemas for loaded tables
         return Promise.all(
             dbTables.map(async (dbTable) => {
@@ -1650,15 +1652,16 @@ export abstract class AbstractSqliteQueryRunner
                                     name: tableColumn.name,
                                 })
 
-                            const results = await this.query(
-                                asExpressionQuery.query,
-                                asExpressionQuery.parameters,
+                            hasMetadataTable ??= this.hasTable(
+                                this.getTypeormMetadataTableName(),
                             )
-                            if (results[0]?.value) {
-                                tableColumn.asExpression = results[0].value
-                            } else {
-                                tableColumn.asExpression = ""
-                            }
+                            const results = (await hasMetadataTable)
+                                ? await this.query(
+                                      asExpressionQuery.query,
+                                      asExpressionQuery.parameters,
+                                  )
+                                : []
+                            tableColumn.asExpression = results[0]?.value ?? ""
                         }
 
                         if (tableColumn.type === "varchar") {
