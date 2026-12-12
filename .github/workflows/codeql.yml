@@ -4,12 +4,12 @@ on:
     branches:
       - master
     paths-ignore:
-      - "docs/**"
+      - "apps/website/**"
   pull_request:
     branches:
       - master
     paths-ignore:
-      - "docs/**"
+      - "apps/website/**"
   schedule:
     - cron: "21 14 * * 2"
 
