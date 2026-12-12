@@ -56,6 +56,47 @@ describe("database schema > generated columns > sqlite", () => {
             }),
         ))
 
+    it("should restore each table definition when reverting changes without metadata", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await using queryRunner = dataSource.createQueryRunner()
+                await queryRunner.dropTable("typeorm_metadata")
+                await queryRunner.query(`CREATE TABLE item (
+                    postId integer REFERENCES post(id),
+                    qty integer,
+                    label text NOT NULL AS (printf('%d) item', qty)) STORED
+                )`)
+                await queryRunner.query("INSERT INTO item (qty) VALUES (4)")
+                const [item] = await queryRunner.getTables(["item"])
+
+                queryRunner.enableSqlMemory()
+                try {
+                    await queryRunner.dropForeignKeys(item, item.foreignKeys)
+                    await queryRunner.addColumn(
+                        item,
+                        new TableColumn({
+                            name: "note",
+                            type: "text",
+                            isNullable: true,
+                        }),
+                    )
+                    await queryRunner.dropColumn(item, "label")
+
+                    await queryRunner.executeMemoryUpSql()
+                    expect(
+                        await queryRunner.query("SELECT * FROM item"),
+                    ).to.deep.equal([{ postId: null, qty: 4, note: null }])
+                    await queryRunner.executeMemoryDownSql()
+                } finally {
+                    queryRunner.disableSqlMemory()
+                }
+                await queryRunner.query("UPDATE item SET qty = 5")
+                expect(
+                    await queryRunner.query("SELECT * FROM item"),
+                ).to.deep.equal([{ postId: null, qty: 5, label: "5) item" }])
+            }),
+        ))
+
     it("should create table with generated columns", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {

@@ -1667,7 +1667,8 @@ export abstract class AbstractSqliteQueryRunner
                                 )
                                 tableColumn.asExpression =
                                     results[0]?.value ?? ""
-                            } else {
+                            }
+                            if (!tableColumn.asExpression) {
                                 this.tablesWithoutMetadata.set(table, tableSql)
                             }
                         }
@@ -2232,6 +2233,37 @@ export abstract class AbstractSqliteQueryRunner
         return c
     }
 
+    private getGeneratedExpressions(sql: string): string[] {
+        const expressions: string[] = []
+        // Match the top-level column definitions to table_xinfo in declaration order.
+        // Skip quoted text and comments when balancing parentheses in AS (...).
+        const tokens =
+            /'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|\/\*[\s\S]*?\*\/|[\w$\u0080-\uFFFF]+|[(),]/g
+        let depth = 0
+        let columnIndex = 0
+        let previous = ""
+        let start = -1
+        for (const { 0: token, index } of sql.matchAll(tokens)) {
+            if (token.startsWith("--") || token.startsWith("/*")) continue
+            if (token === "(") {
+                if (depth === 1 && previous.toUpperCase() === "AS") {
+                    start = index + 1
+                }
+                depth++
+            } else if (token === ")") {
+                depth--
+                if (depth === 1 && start !== -1) {
+                    expressions[columnIndex] = sql.slice(start, index)
+                    start = -1
+                }
+            } else if (depth === 1 && token === ",") {
+                columnIndex++
+            }
+            previous = token
+        }
+        return expressions
+    }
+
     private ensureGeneratedColumnMetadata(table: Table): void {
         const column = table.columns.find(
             (column) =>
@@ -2253,7 +2285,29 @@ export abstract class AbstractSqliteQueryRunner
         if (!this.sqlMemoryMode || !originalSql) {
             this.ensureGeneratedColumnMetadata(oldTable)
         }
-        this.ensureGeneratedColumnMetadata(newTable)
+        // Render missing expressions without treating them as metadata changes.
+        let definition = newTable
+        if (
+            originalSql &&
+            newTable.columns.some((c) => c.generatedType && !c.asExpression)
+        ) {
+            definition = newTable.clone()
+            const expressions = this.getGeneratedExpressions(originalSql)
+            for (const [index, column] of definition.columns.entries()) {
+                if (!column.generatedType || column.asExpression) continue
+                let source = oldTable.columns.findIndex(
+                    (c) => c.name === column.name,
+                )
+                // changeColumns replaces a renamed column in place.
+                if (
+                    source === -1 &&
+                    oldTable.columns.length === definition.columns.length
+                )
+                    source = index
+                column.asExpression = expressions[source]
+            }
+        }
+        this.ensureGeneratedColumnMetadata(definition)
 
         const upQueries: Query[] = []
         const downQueries: Query[] = []
@@ -2272,7 +2326,8 @@ export abstract class AbstractSqliteQueryRunner
         }temporary_${tableNameNew}`
 
         // create new table
-        upQueries.push(this.createTableSql(newTable, true, true))
+        definition.name = newTable.name
+        upQueries.push(this.createTableSql(definition, true, true))
         downQueries.push(this.dropTableSql(newTable))
 
         // migrate all data from the old table into new table
@@ -2379,6 +2434,7 @@ export abstract class AbstractSqliteQueryRunner
                 // or it was changed to non-generated
                 return (
                     column.generatedType &&
+                    column.asExpression !== undefined &&
                     (!newTableColumn ||
                         (!newTableColumn.generatedType &&
                             !newTableColumn.asExpression))
@@ -2481,6 +2537,17 @@ export abstract class AbstractSqliteQueryRunner
             })
 
         await this.executeQueries(upQueries, downQueries)
+        // replaceCachedTable mutates oldTable in place. Save the definition
+        // that the next rebuild will need to restore.
+        if (definition !== newTable) {
+            definition.name = oldTable.name
+            this.tablesWithoutMetadata.set(
+                oldTable,
+                this.createTableSql(definition, true).query,
+            )
+        } else {
+            this.tablesWithoutMetadata.delete(oldTable)
+        }
         this.replaceCachedTable(oldTable, newTable)
     }
 
