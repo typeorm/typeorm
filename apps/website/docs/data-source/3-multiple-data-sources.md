@@ -256,10 +256,9 @@ try {
     const userFromSlave = await slaveQueryRunner.query(
         "SELECT * FROM users WHERE id = $1",
         [userId],
-        slaveQueryRunner,
     )
 } finally {
-    return slaveQueryRunner.release()
+    await slaveQueryRunner.release()
 }
 ```
 
