@@ -44,6 +44,7 @@ export abstract class AbstractSqliteQueryRunner
     // A down migration needs the original DDL when the generated expressions are unknown.
     private readonly tablesWithoutMetadata = new WeakMap<Table, string>()
     private readonly renameLock = new QueryLock()
+    private renameInProgress = false
 
     // -------------------------------------------------------------------------
     // Constructor
@@ -638,8 +639,23 @@ export abstract class AbstractSqliteQueryRunner
         oldTableColumnOrName: TableColumn | string,
         newTableColumnOrName: TableColumn | string,
     ): Promise<void> {
+        // A query subscriber can await a rename while the current rename
+        // waits for that subscriber. Queuing it would deadlock this runner.
+        if (
+            this.renameInProgress &&
+            this.dataSource.subscribers.some(
+                (subscriber) =>
+                    !!subscriber.beforeQuery || !!subscriber.afterQuery,
+            )
+        ) {
+            throw new TypeORMError(
+                "Cannot start another column rename while a rename is running with query subscribers.",
+            )
+        }
+
         // A rollback on this connection would also undo an overlapping rename.
         const release = await this.renameLock.acquire()
+        this.renameInProgress = true
         try {
             await this.renameColumnInternal(
                 tableOrName,
@@ -647,6 +663,7 @@ export abstract class AbstractSqliteQueryRunner
                 newTableColumnOrName,
             )
         } finally {
+            this.renameInProgress = false
             release()
         }
     }
