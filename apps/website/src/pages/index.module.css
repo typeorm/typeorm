@@ -148,15 +148,26 @@
     background: var(--ifm-color-emphasis-300);
 }
 
-.codeTabHeader div {
+.codeTabHeader button {
+    background: transparent;
+    border: 0;
+    color: inherit;
+    font: inherit;
     padding: 0.75rem 1.25rem;
     cursor: pointer;
     font-size: 0.9rem;
-    transition: all 0.2s ease;
+    transition:
+        background-color 0.2s ease,
+        color 0.2s ease;
 }
 
-.codeTabActive,
-.codeTabHeader div:hover {
+.codeTabHeader button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -4px;
+}
+
+.codeTabHeader button[aria-selected="true"],
+.codeTabHeader button:hover {
     background: var(--ifm-color-primary);
     color: white;
     font-weight: 600;
