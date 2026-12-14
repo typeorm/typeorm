@@ -6,7 +6,6 @@ You can enable logging of all queries and errors by simply setting `logging: tru
 
 ```typescript
 {
-    name: "mysql",
     type: "mysql",
     host: "localhost",
     port: 3306,
@@ -111,7 +110,7 @@ export class MyCustomLogger implements Logger {
 Or you can extend the `AbstractLogger` class:
 
 ```typescript
-import { AbstractLogger } from "typeorm"
+import { AbstractLogger, LogLevel, LogMessage, QueryRunner } from "typeorm"
 
 export class MyCustomLogger extends AbstractLogger {
     /**
@@ -177,7 +176,6 @@ import { DataSource } from "typeorm"
 import { MyCustomLogger } from "./logger/MyCustomLogger"
 
 const dataSource = new DataSource({
-    name: "mysql",
     type: "mysql",
     host: "localhost",
     port: 3306,
