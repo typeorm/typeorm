@@ -25,7 +25,7 @@ const driver: Driver = dataSource.driver
 ```typescript
 const manager: EntityManager = dataSource.manager
 // you can call manager methods, for example find:
-const users = await manager.find()
+const users = await manager.find(User)
 ```
 
 - `mongoManager` - `MongoEntityManager` used to work with entities for mongodb data source.
@@ -34,7 +34,7 @@ const users = await manager.find()
 ```typescript
 const manager: MongoEntityManager = dataSource.mongoManager
 // you can call manager or mongodb-manager specific methods, for example find:
-const users = await manager.find()
+const users = await manager.find(User)
 ```
 
 - `initialize` - Initializes data source and opens connection pool to the database.
@@ -80,8 +80,9 @@ await dataSource.undoLastMigration()
 - `hasMetadata` - Checks if metadata for a given entity is registered.
 
 ```typescript
-if (dataSource.hasMetadata(User))
+if (dataSource.hasMetadata(User)) {
     const userMetadata = dataSource.getMetadata(User)
+}
 ```
 
 - `getMetadata` - Gets `EntityMetadata` of the given entity.
