@@ -116,6 +116,24 @@ describe("database schema > generated columns > sqlite", () => {
             }),
         ))
 
+    it("should preserve a concurrent column rename when one fails", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await using queryRunner = dataSource.createQueryRunner()
+                await queryRunner.query(
+                    `DELETE FROM typeorm_metadata WHERE "table" = 'post' AND "name" = 'virtualFullName'`,
+                )
+                const [post] = await queryRunner.getTables(["post"])
+                await Promise.all([
+                    expect(
+                        queryRunner.renameColumn(post, "firstName", "lastName"),
+                    ).to.be.rejectedWith("duplicate column name"),
+                    queryRunner.renameColumn(post, "title", "subject"),
+                ])
+                expect(await queryRunner.hasColumn(post, "subject")).to.be.true
+            }),
+        ))
+
     it("should restore each table definition when reverting changes without metadata", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {

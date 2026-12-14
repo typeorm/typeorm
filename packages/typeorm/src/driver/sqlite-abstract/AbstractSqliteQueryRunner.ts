@@ -12,7 +12,9 @@ import type { ReadStream } from "../../platform/PlatformTools"
 import type { TableIndexOptions } from "../../schema-builder/options/TableIndexOptions"
 import { TableUnique } from "../../schema-builder/table/TableUnique"
 import { BaseQueryRunner } from "../../query-runner/BaseQueryRunner"
+import { QueryLock } from "../../query-runner/QueryLock"
 import { OrmUtils } from "../../util/OrmUtils"
+import { RandomGenerator } from "../../util/RandomGenerator"
 import { TableCheck } from "../../schema-builder/table/TableCheck"
 import type { IsolationLevel } from "../types/IsolationLevel"
 import { validateIsolationLevel } from "../validate-isolation-level"
@@ -41,6 +43,7 @@ export abstract class AbstractSqliteQueryRunner
 
     // A down migration needs the original DDL when the generated expressions are unknown.
     private readonly tablesWithoutMetadata = new WeakMap<Table, string>()
+    private readonly renameLock = new QueryLock()
 
     // -------------------------------------------------------------------------
     // Constructor
@@ -635,6 +638,24 @@ export abstract class AbstractSqliteQueryRunner
         oldTableColumnOrName: TableColumn | string,
         newTableColumnOrName: TableColumn | string,
     ): Promise<void> {
+        // A rollback on this connection would also undo an overlapping rename.
+        const release = await this.renameLock.acquire()
+        try {
+            await this.renameColumnInternal(
+                tableOrName,
+                oldTableColumnOrName,
+                newTableColumnOrName,
+            )
+        } finally {
+            release()
+        }
+    }
+
+    private async renameColumnInternal(
+        tableOrName: Table | string,
+        oldTableColumnOrName: TableColumn | string,
+        newTableColumnOrName: TableColumn | string,
+    ): Promise<void> {
         const table = InstanceChecker.isTable(tableOrName)
             ? tableOrName
             : await this.getCachedTable(tableOrName)
@@ -671,11 +692,13 @@ export abstract class AbstractSqliteQueryRunner
 
             // A migration may have issued BEGIN itself. A savepoint keeps
             // the rename and metadata writes atomic inside that transaction.
-            const savepoint = "SAVEPOINT typeorm_rename_column"
+            const savepoint = hasRecordedExpressions
+                ? `SAVEPOINT ${this.driver.escape(RandomGenerator.uuidv4())}`
+                : undefined
             let updated: Table
             let sql: string | undefined
-            if (hasRecordedExpressions) await this.query(savepoint)
             try {
+                if (savepoint) await this.query(savepoint)
                 await this.executeQueries(
                     rename(oldColumn.name, newTableColumnOrName),
                     rename(newTableColumnOrName, oldColumn.name),
@@ -688,10 +711,9 @@ export abstract class AbstractSqliteQueryRunner
                         updated,
                         sql,
                     )
-                if (hasRecordedExpressions)
-                    await this.query(`RELEASE ${savepoint}`)
+                if (savepoint) await this.query(`RELEASE ${savepoint}`)
             } catch (error) {
-                if (hasRecordedExpressions) {
+                if (savepoint) {
                     try {
                         await this.query(`ROLLBACK TO ${savepoint}`)
                         await this.query(`RELEASE ${savepoint}`)
