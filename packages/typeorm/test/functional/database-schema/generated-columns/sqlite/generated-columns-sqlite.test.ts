@@ -33,6 +33,149 @@ describe("database schema > generated columns > sqlite", () => {
             }),
         ))
 
+    // Regression for #13174
+    it("should preserve generated columns when renaming their input without metadata", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await using queryRunner = dataSource.createQueryRunner()
+                await queryRunner.query(
+                    `INSERT INTO post (title, useTitle, firstName, lastName)
+                     VALUES ('Post', 0, 'Ada', 'Lovelace')`,
+                )
+                const [metadata] = await queryRunner.getTables([
+                    "typeorm_metadata",
+                ])
+                await queryRunner.dropTable(metadata)
+                await queryRunner.renameColumn(
+                    "post",
+                    "firstName",
+                    "oldFirstName",
+                )
+                const plan = await dataSource.driver.createSchemaBuilder().log()
+
+                await expect(
+                    queryRunner.renameTable("post", "article"),
+                ).to.be.rejectedWith("without metadata for generated column")
+                expect(await queryRunner.hasTable("post")).to.be.true
+
+                await queryRunner.createTable(metadata)
+                for (const step of plan.upQueries) {
+                    await queryRunner.query(step.query, step.parameters)
+                }
+                expect(
+                    await queryRunner.query(
+                        "SELECT firstName, storedFullName FROM post",
+                    ),
+                ).to.deep.equal([
+                    { firstName: "Ada", storedFullName: "Ada Lovelace" },
+                ])
+
+                for (const step of plan.downQueries.reverse()) {
+                    await queryRunner.query(step.query, step.parameters)
+                }
+                await queryRunner.query(
+                    "UPDATE post SET oldFirstName = 'Augusta'",
+                )
+                expect(
+                    await queryRunner.query("SELECT virtualFullName FROM post"),
+                ).to.deep.equal([{ virtualFullName: "Augusta Lovelace" }])
+            }),
+        ))
+
+    it("should preserve generated expressions when renaming inside a migration's SQL transaction", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await using queryRunner = dataSource.createQueryRunner()
+                await queryRunner.dropTable("post")
+                await queryRunner.query(`CREATE TABLE post (
+                    label text,
+                    size integer AS (length(label)) VIRTUAL,
+                    storedFullName text AS (upper(label) || ' label') STORED
+                )`)
+                await queryRunner.query("BEGIN")
+                await queryRunner.query(
+                    "INSERT INTO post (label) VALUES ('old')",
+                )
+
+                await queryRunner.query(`INSERT INTO typeorm_metadata ("type", "table", "name", "value")
+                    VALUES ('GENERATED_COLUMN', 'post', 'size', 'length(label)')`)
+                const [post] = await queryRunner.getTables(["post"])
+                await queryRunner.renameColumn(post, "label", "title")
+                await queryRunner.query("COMMIT")
+                expect(
+                    await queryRunner.query(
+                        `SELECT value FROM typeorm_metadata WHERE "table" = 'post'`,
+                    ),
+                ).to.deep.equal([{ value: 'length("title")' }])
+                await queryRunner.query("UPDATE post SET title = 'new'")
+                expect(
+                    await queryRunner.query("SELECT * FROM post"),
+                ).to.deep.equal([
+                    { title: "new", size: 3, storedFullName: "NEW label" },
+                ])
+            }),
+        ))
+
+    it("should preserve a concurrent column rename when one fails", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await using queryRunner = dataSource.createQueryRunner()
+                await queryRunner.query(
+                    `DELETE FROM typeorm_metadata WHERE "table" = 'post' AND "name" = 'virtualFullName'`,
+                )
+                const [post] = await queryRunner.getTables(["post"])
+                await Promise.all([
+                    expect(
+                        queryRunner.renameColumn(post, "firstName", "lastName"),
+                    ).to.be.rejectedWith("duplicate column name"),
+                    queryRunner.renameColumn(post, "title", "subject"),
+                ])
+                expect(await queryRunner.hasColumn(post, "subject")).to.be.true
+            }),
+        ))
+
+    it("should restore each table definition when reverting changes without metadata", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await using queryRunner = dataSource.createQueryRunner()
+                await queryRunner.dropTable("typeorm_metadata")
+                await queryRunner.query(`CREATE TABLE item (
+                    postId integer REFERENCES post(id),
+                    qty integer,
+                    label text NOT NULL AS (printf('%d) item', qty)) STORED
+                )`)
+                await queryRunner.query("INSERT INTO item (qty) VALUES (4)")
+                const [item] = await queryRunner.getTables(["item"])
+
+                queryRunner.enableSqlMemory()
+                try {
+                    await queryRunner.dropForeignKeys(item, item.foreignKeys)
+                    await queryRunner.renameColumn(item, "postId", "parentId")
+                    await queryRunner.addColumn(
+                        item,
+                        new TableColumn({
+                            name: "note",
+                            type: "text",
+                            isNullable: true,
+                        }),
+                    )
+                    await queryRunner.dropColumn(item, "label")
+
+                    await queryRunner.executeMemoryUpSql()
+                    expect(
+                        await queryRunner.query("SELECT * FROM item"),
+                    ).to.deep.equal([{ parentId: null, qty: 4, note: null }])
+                    await queryRunner.executeMemoryDownSql()
+                } finally {
+                    queryRunner.disableSqlMemory()
+                }
+                await queryRunner.query("UPDATE item SET qty = 5")
+                expect(
+                    await queryRunner.query("SELECT * FROM item"),
+                ).to.deep.equal([{ postId: null, qty: 5, label: "5) item" }])
+            }),
+        ))
+
     it("should create table with generated columns", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
