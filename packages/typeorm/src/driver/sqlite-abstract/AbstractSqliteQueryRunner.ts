@@ -657,23 +657,51 @@ export abstract class AbstractSqliteQueryRunner
                 new Query(
                     `ALTER TABLE ${this.escapePath(table.name)} RENAME COLUMN ${this.driver.escape(from)} TO ${this.driver.escape(to)}`,
                 )
-            const updated = await this.manager.transaction(async () => {
+            const hasRecordedExpressions = table.columns.some(
+                (column) => column.generatedType && column.asExpression,
+            )
+            if (
+                hasRecordedExpressions &&
+                this.driver.transactionSupport !== "nested"
+            ) {
+                throw new TypeORMError(
+                    `Renaming a column in "${table.name}" with partial generated column metadata requires savepoint support.`,
+                )
+            }
+
+            // A migration may have issued BEGIN itself. A savepoint keeps
+            // the rename and metadata writes atomic inside that transaction.
+            const savepoint = "SAVEPOINT typeorm_rename_column"
+            let updated: Table
+            let sql: string | undefined
+            if (hasRecordedExpressions) await this.query(savepoint)
+            try {
                 await this.executeQueries(
                     rename(oldColumn.name, newTableColumnOrName),
                     rename(newTableColumnOrName, oldColumn.name),
                 )
-                const [updated] = await this.loadTables([table.name])
-                const sql = this.tablesWithoutMetadata.get(updated)
-                if (sql)
+                updated = (await this.loadTables([table.name]))[0]
+                sql = this.tablesWithoutMetadata.get(updated)
+                if (hasRecordedExpressions && sql)
                     await this.refreshGeneratedColumnMetadata(
                         table,
                         updated,
                         sql,
                     )
-                return updated
-            })
+                if (hasRecordedExpressions)
+                    await this.query(`RELEASE ${savepoint}`)
+            } catch (error) {
+                if (hasRecordedExpressions) {
+                    try {
+                        await this.query(`ROLLBACK TO ${savepoint}`)
+                        await this.query(`RELEASE ${savepoint}`)
+                    } catch {
+                        // Preserve the original error if SQLite already rolled back.
+                    }
+                }
+                throw error
+            }
             this.replaceCachedTable(table, updated)
-            const sql = this.tablesWithoutMetadata.get(updated)
             if (sql) this.tablesWithoutMetadata.set(table, sql)
             else this.tablesWithoutMetadata.delete(table)
             return

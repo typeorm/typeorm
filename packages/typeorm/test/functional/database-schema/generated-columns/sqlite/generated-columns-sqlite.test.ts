@@ -82,7 +82,7 @@ describe("database schema > generated columns > sqlite", () => {
             }),
         ))
 
-    it("should use the expression from the migration when renaming a column", () =>
+    it("should preserve generated expressions when renaming inside a migration's SQL transaction", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
                 await using queryRunner = dataSource.createQueryRunner()
@@ -92,6 +92,7 @@ describe("database schema > generated columns > sqlite", () => {
                     size integer AS (length(label)) VIRTUAL,
                     storedFullName text AS (upper(label) || ' label') STORED
                 )`)
+                await queryRunner.query("BEGIN")
                 await queryRunner.query(
                     "INSERT INTO post (label) VALUES ('old')",
                 )
@@ -100,6 +101,7 @@ describe("database schema > generated columns > sqlite", () => {
                     VALUES ('GENERATED_COLUMN', 'post', 'size', 'length(label)')`)
                 const [post] = await queryRunner.getTables(["post"])
                 await queryRunner.renameColumn(post, "label", "title")
+                await queryRunner.query("COMMIT")
                 expect(
                     await queryRunner.query(
                         `SELECT value FROM typeorm_metadata WHERE "table" = 'post'`,
