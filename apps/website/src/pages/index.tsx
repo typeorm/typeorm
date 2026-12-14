@@ -224,35 +224,29 @@ function CodeExampleSection() {
                         </p>
                         <div className={styles.codeTabs}>
                             <div className={styles.codeTabHeader}>
-                                <div
-                                    className={clsx(
-                                        activeTab === "entity" &&
-                                            styles.codeTabActive,
-                                    )}
+                                <button
+                                    type="button"
+                                    aria-pressed={activeTab === "entity"}
                                     onClick={() => handleTabClick("entity")}
                                 >
                                     Entity Definition
-                                </div>
-                                <div
-                                    className={clsx(
-                                        activeTab === "dataMapper" &&
-                                            styles.codeTabActive,
-                                    )}
+                                </button>
+                                <button
+                                    type="button"
+                                    aria-pressed={activeTab === "dataMapper"}
                                     onClick={() => handleTabClick("dataMapper")}
                                 >
                                     Data Mapper
-                                </div>
-                                <div
-                                    className={clsx(
-                                        activeTab === "activeRecord" &&
-                                            styles.codeTabActive,
-                                    )}
+                                </button>
+                                <button
+                                    type="button"
+                                    aria-pressed={activeTab === "activeRecord"}
                                     onClick={() =>
                                         handleTabClick("activeRecord")
                                     }
                                 >
                                     Active Record
-                                </div>
+                                </button>
                             </div>
                             <div className={styles.codeTabContent}>
                                 <CodeBlock language="typescript">
