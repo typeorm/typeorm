@@ -166,7 +166,7 @@
     outline-offset: -4px;
 }
 
-.codeTabHeader button[aria-pressed="true"],
+.codeTabHeader button[aria-selected="true"],
 .codeTabHeader button:hover {
     background: var(--ifm-color-primary);
     color: white;

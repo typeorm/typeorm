@@ -201,12 +201,42 @@ function HomepageFeatures() {
     )
 }
 
-function CodeExampleSection() {
-    const [activeTab, setActiveTab] =
-        React.useState<keyof typeof codeExamples>("entity")
+const exampleTabs = [
+    { id: "entity", label: "Entity Definition" },
+    { id: "dataMapper", label: "Data Mapper" },
+    { id: "activeRecord", label: "Active Record" },
+] as const
 
-    const handleTabClick = (tab: keyof typeof codeExamples) => {
-        setActiveTab(tab)
+function CodeExampleSection() {
+    const [activeTab, setActiveTab] = React.useState(0)
+
+    function handleTabKeyDown(
+        event: React.KeyboardEvent<HTMLButtonElement>,
+        index: number,
+    ) {
+        const count = exampleTabs.length
+        let nextIndex: number
+        switch (event.key) {
+            case "ArrowLeft":
+                nextIndex = (index + count - 1) % count
+                break
+            case "ArrowRight":
+                nextIndex = (index + 1) % count
+                break
+            case "Home":
+                nextIndex = 0
+                break
+            case "End":
+                nextIndex = count - 1
+                break
+            default:
+                return
+        }
+        event.preventDefault()
+        setActiveTab(nextIndex)
+        document
+            .getElementById(`example-tab-${exampleTabs[nextIndex].id}`)
+            ?.focus()
     }
 
     return (
@@ -223,36 +253,44 @@ function CodeExampleSection() {
                             are fully supported.
                         </p>
                         <div className={styles.codeTabs}>
-                            <div className={styles.codeTabHeader}>
-                                <button
-                                    type="button"
-                                    aria-pressed={activeTab === "entity"}
-                                    onClick={() => handleTabClick("entity")}
-                                >
-                                    Entity Definition
-                                </button>
-                                <button
-                                    type="button"
-                                    aria-pressed={activeTab === "dataMapper"}
-                                    onClick={() => handleTabClick("dataMapper")}
-                                >
-                                    Data Mapper
-                                </button>
-                                <button
-                                    type="button"
-                                    aria-pressed={activeTab === "activeRecord"}
-                                    onClick={() =>
-                                        handleTabClick("activeRecord")
-                                    }
-                                >
-                                    Active Record
-                                </button>
+                            <div
+                                className={styles.codeTabHeader}
+                                role="tablist"
+                                aria-label="Code examples"
+                            >
+                                {exampleTabs.map(({ id, label }, index) => (
+                                    <button
+                                        key={id}
+                                        type="button"
+                                        role="tab"
+                                        id={`example-tab-${id}`}
+                                        aria-controls={`example-panel-${id}`}
+                                        aria-selected={activeTab === index}
+                                        tabIndex={activeTab === index ? 0 : -1}
+                                        onClick={() => setActiveTab(index)}
+                                        onKeyDown={(event) =>
+                                            handleTabKeyDown(event, index)
+                                        }
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
                             </div>
-                            <div className={styles.codeTabContent}>
-                                <CodeBlock language="typescript">
-                                    {codeExamples[activeTab]}
-                                </CodeBlock>
-                            </div>
+                            {exampleTabs.map(({ id }, index) => (
+                                <div
+                                    key={id}
+                                    className={styles.codeTabContent}
+                                    role="tabpanel"
+                                    id={`example-panel-${id}`}
+                                    aria-labelledby={`example-tab-${id}`}
+                                    hidden={activeTab !== index}
+                                    tabIndex={0}
+                                >
+                                    <CodeBlock language="typescript">
+                                        {codeExamples[id]}
+                                    </CodeBlock>
+                                </div>
+                            ))}
                         </div>
                     </div>
                 </div>
