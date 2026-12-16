@@ -499,4 +499,183 @@ describe("view entity > joined pagination edge cases", () => {
         expect(keyColumns.map((col) => col.databaseName)).to.deep.equal(["id"])
         expect(countExpr).to.not.include("body")
     })
+
+    it("should paginate joined view queries grouped by all key columns or by a coarser group", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const cars = new EdgeCategory()
+                cars.name = "Cars"
+                await dataSource.manager.save(cars)
+
+                const planes = new EdgeCategory()
+                planes.name = "Airplanes"
+                await dataSource.manager.save(planes)
+
+                const post1 = new EdgePost()
+                post1.name = "About BMW"
+                post1.categoryId = cars.id
+                await dataSource.manager.save(post1)
+
+                const post2 = new EdgePost()
+                post2.name = "About Audi"
+                post2.categoryId = cars.id
+                await dataSource.manager.save(post2)
+
+                const post3 = new EdgePost()
+                post3.name = "About Boeing"
+                post3.categoryId = planes.id
+                await dataSource.manager.save(post3)
+
+                const fullKeyGrouped = await dataSource
+                    .createQueryBuilder(EdgePostView, "v")
+                    .select("v.name")
+                    .leftJoin(EdgeCategory, "cat", "cat.name = v.categoryName")
+                    .groupBy("v.id")
+                    .addGroupBy("v.name")
+                    .addGroupBy("v.categoryName")
+                    .orderBy("v.id", "ASC")
+                    .skip(1)
+                    .take(1)
+                    .getMany()
+
+                expect(fullKeyGrouped).to.have.length(1)
+                expect(fullKeyGrouped[0].name).to.equal("About Audi")
+                expect(fullKeyGrouped[0].id).to.be.undefined
+                expect(fullKeyGrouped[0].categoryName).to.be.undefined
+
+                const coarseGrouped = await dataSource
+                    .createQueryBuilder(EdgePostView, "v")
+                    .select("v.categoryName", "categoryName")
+                    .addSelect("COUNT(*)", "postCount")
+                    .leftJoin(EdgeCategory, "cat", "cat.name = v.categoryName")
+                    .groupBy("v.categoryName")
+                    .orderBy("v.categoryName", "ASC")
+                    .skip(1)
+                    .take(1)
+                    .getRawAndEntities()
+
+                expect(coarseGrouped.raw).to.have.length(1)
+                expect(coarseGrouped.raw[0].categoryName).to.equal("Cars")
+                expect(Number(coarseGrouped.raw[0].postCount)).to.equal(2)
+            }),
+        ))
+
+    it("should count distinct joined view tuples without delimiter collisions", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const category = new EdgeCategory()
+                category.name = "Cars"
+                await dataSource.manager.save(category)
+
+                const post1 = new EdgePost()
+                post1.name = "a|;|1:b"
+                post1.categoryId = category.id
+                await dataSource.manager.save(post1)
+
+                const post2 = new EdgePost()
+                post2.name = "a"
+                post2.categoryId = category.id
+                await dataSource.manager.save(post2)
+
+                const count = await dataSource
+                    .createQueryBuilder(EdgePostView, "v")
+                    .leftJoin(EdgeCategory, "cat", "cat.name = v.categoryName")
+                    .getCount()
+
+                expect(count).to.equal(2)
+            }),
+        ))
+
+    it("should preserve field boundaries for colliding view tuples across separate columns", async () => {
+        @Entity("tuple_source")
+        class TupleSource {
+            @PrimaryGeneratedColumn()
+            id: number
+
+            @Column()
+            colA: string
+
+            @Column()
+            colB: string
+        }
+
+        @ViewEntity({
+            name: "tuple_view",
+            expression: (connection: DataSource) =>
+                connection
+                    .createQueryBuilder()
+                    .select("t.colA", "colA")
+                    .addSelect("t.colB", "colB")
+                    .from(TupleSource, "t"),
+        })
+        class TupleView {
+            @ViewColumn()
+            colA: string
+
+            @ViewColumn()
+            colB: string
+        }
+
+        const localDataSources = await createTestingConnections({
+            disabledDrivers: ["spanner"],
+            entities: [TupleSource, TupleView],
+        })
+        try {
+            await reloadTestingDatabases(localDataSources)
+            await Promise.all(
+                localDataSources.map(async (dataSource) => {
+                    await dataSource.manager.save(TupleSource, [
+                        { colA: "a|;|1:b", colB: "c" },
+                        { colA: "a", colB: "b|;|1:c" },
+                    ])
+
+                    const [items, total] = await dataSource
+                        .createQueryBuilder(TupleView, "v")
+                        .leftJoin(TupleSource, "s", "1 = 1")
+                        .orderBy("v.colA", "ASC")
+                        .take(1)
+                        .getManyAndCount()
+
+                    expect(total).to.equal(2)
+                    expect(items).to.have.length(1)
+                }),
+            )
+        } finally {
+            await closeTestingConnections(localDataSources)
+        }
+    })
+
+    it("should preserve datetime precision and escape delimiters in mssql fallback count expressions", async () => {
+        @ViewEntity({
+            name: "mssql_dt_view",
+            expression:
+                "SELECT CAST('2026-01-01T00:00:15.123' AS datetime) AS createdAt, 'a|b' AS label",
+        })
+        class MssqlDtView {
+            @Column({ type: "datetime" })
+            createdAt: Date
+
+            @ViewColumn()
+            label: string
+        }
+
+        const mssqlDataSource = new DataSource({
+            type: "mssql",
+            entities: [MssqlDtView],
+        })
+        await (
+            mssqlDataSource as unknown as { buildMetadatas(): Promise<void> }
+        ).buildMetadatas()
+
+        const qb = mssqlDataSource
+            .createQueryBuilder(MssqlDtView, "v")
+            .leftJoin("other", "o", "1 = 1")
+        const countExpr = (
+            qb as unknown as { computeCountExpression(): string }
+        ).computeCountExpression()
+
+        expect(countExpr).to.include("CONVERT(NVARCHAR(40)")
+        expect(countExpr).to.include(", 121)")
+        expect(countExpr).to.include("~p")
+    })
 })
