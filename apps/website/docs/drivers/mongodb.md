@@ -113,7 +113,7 @@ npm install mongodb
 
 - `writeConcern` - A MongoDB WriteConcern, which describes the level of acknowledgement requested from MongoDB for write operations.
 
-Additional options can be added to the `extra` object and will be passed directly to the client library. See more in `mongodb`'s documentation for [Connection Options](https://mongodb-node.netlify.app/docs/drivers/node/current/connect/connection-options/).
+Additional options can be added to the `extra` object and will be passed directly to the client library. See more in `mongodb`'s documentation for [Connection Options](https://www.mongodb.com/docs/drivers/node/current/connect/connection-options/).
 
 ## Defining entities and columns
 
