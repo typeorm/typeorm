@@ -44,6 +44,51 @@ describe("schema builder > idempotency > uuid default", () => {
                 expect(sqlInMemory.upQueries.map(({ query }) => query)).to.eql([
                     `ALTER TABLE "user" ALTER COLUMN "id" SET DEFAULT uuid_generate_v1mc()`,
                 ])
+                expect(
+                    sqlInMemory.downQueries.map(({ query }) => query),
+                ).to.eql([`ALTER TABLE "user" ALTER COLUMN "id" DROP DEFAULT`])
+            }),
+        ))
+
+    it("should restore the old default when reverting", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await dataSource.query(
+                    `ALTER TABLE "user" ALTER COLUMN "id" SET DEFAULT uuid_nil()`,
+                )
+
+                const sqlInMemory = await dataSource.driver
+                    .createSchemaBuilder()
+                    .log()
+                expect(sqlInMemory.upQueries.map(({ query }) => query)).to.eql([
+                    `ALTER TABLE "user" ALTER COLUMN "id" SET DEFAULT uuid_generate_v1mc()`,
+                ])
+                expect(
+                    sqlInMemory.downQueries.map(({ query }) => query),
+                ).to.eql([
+                    `ALTER TABLE "user" ALTER COLUMN "id" SET DEFAULT uuid_nil()`,
+                ])
+            }),
+        ))
+
+    it("should replace a built-in uuid generator with the custom default", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await dataSource.query(
+                    `ALTER TABLE "user" ALTER COLUMN "id" SET DEFAULT uuid_generate_v4()`,
+                )
+
+                const sqlInMemory = await dataSource.driver
+                    .createSchemaBuilder()
+                    .log()
+                expect(sqlInMemory.upQueries.map(({ query }) => query)).to.eql([
+                    `ALTER TABLE "user" ALTER COLUMN "id" SET DEFAULT uuid_generate_v1mc()`,
+                ])
+                expect(
+                    sqlInMemory.downQueries.map(({ query }) => query),
+                ).to.eql([
+                    `ALTER TABLE "user" ALTER COLUMN "id" SET DEFAULT uuid_generate_v4()`,
+                ])
             }),
         ))
 })
