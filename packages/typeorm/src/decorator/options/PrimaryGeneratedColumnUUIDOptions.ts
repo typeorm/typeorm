@@ -16,4 +16,11 @@ export interface PrimaryGeneratedColumnUUIDOptions {
      * Name of the primary key constraint.
      */
     primaryKeyConstraintName?: string
+
+    /**
+     * SQL function that generates the value in the database,
+     * for example `() => "uuidv7()"` on PostgreSQL 18.
+     * Defaults to the driver's own generator.
+     */
+    default?: () => string
 }

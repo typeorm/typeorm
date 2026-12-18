@@ -1483,6 +1483,19 @@ export class PostgresDriver implements Driver {
             )
             if (!tableColumn) return false // we don't need new columns, we only need exist and changed
 
+            // a generated uuid column with a custom default loads as a plain column with that default
+            const hasSameUuidDefault =
+                columnMetadata.generationStrategy === "uuid" &&
+                columnMetadata.default !== undefined &&
+                this.defaultEqual(columnMetadata, tableColumn)
+
+            // while one with a built-in generator loads as generated without it
+            const hasNewUuidDefault =
+                columnMetadata.generationStrategy === "uuid" &&
+                columnMetadata.default !== undefined &&
+                tableColumn.isGenerated &&
+                !this.isUuidGenerator(this.normalizeDefault(columnMetadata))
+
             const isColumnChanged =
                 tableColumn.name !== columnMetadata.databaseName ||
                 tableColumn.type !== this.normalizeType(columnMetadata) ||
@@ -1508,7 +1521,9 @@ export class PostgresDriver implements Driver {
                         columnMetadata.enum.map((val) => val + ""),
                     )
                 ) || // enums in postgres are always strings
-                tableColumn.isGenerated !== columnMetadata.isGenerated ||
+                (tableColumn.isGenerated !== columnMetadata.isGenerated &&
+                    !hasSameUuidDefault) ||
+                hasNewUuidDefault ||
                 // Spatial columns declared without a feature type or SRID are
                 // created as plain geometry, which PostGIS reports back as
                 // "Geometry" with SRID 0, so compare against those defaults.
@@ -1665,6 +1680,18 @@ export class PostgresDriver implements Driver {
         return this.options.uuidExtension === "pgcrypto"
             ? "gen_random_uuid()"
             : "uuid_generate_v4()"
+    }
+
+    /**
+     * Returns true if the given default is a uuid generator that columns load as generated.
+     *
+     * @param value
+     */
+    isUuidGenerator(value: string | undefined): boolean {
+        return (
+            value === "gen_random_uuid()" ||
+            /^uuid_generate_v\d\(\)/.test(value ?? "")
+        )
     }
 
     /**
