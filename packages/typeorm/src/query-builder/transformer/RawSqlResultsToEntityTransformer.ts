@@ -133,21 +133,34 @@ export class RawSqlResultsToEntityTransformer {
 
             if (primaryKeysSelected) {
                 // Use primary key based grouping when available
-                id = keys
-                    .map((key) => {
-                        const keyValue = rawResult[key]
+                const keyValues = keys.map((key) => {
+                    const keyValue = rawResult[key]
 
-                        if (isUint8Array(keyValue)) {
-                            return uint8ArrayToHex(keyValue)
-                        }
+                    if (isUint8Array(keyValue)) {
+                        return uint8ArrayToHex(keyValue)
+                    }
 
-                        if (ObjectUtils.isObject(keyValue)) {
-                            return JSON.stringify(keyValue)
-                        }
+                    if (ObjectUtils.isObject(keyValue)) {
+                        return JSON.stringify(keyValue)
+                    }
 
-                        return keyValue
-                    })
-                    .join("_")
+                    if (
+                        typeof keyValue === "number" &&
+                        !Number.isFinite(keyValue)
+                    ) {
+                        // JSON turns non-finite numbers into null; a nested tuple
+                        // also keeps them distinct from literal string values.
+                        return [keyValue.toString()]
+                    }
+
+                    return typeof keyValue === "bigint"
+                        ? keyValue.toString()
+                        : keyValue
+                })
+                id =
+                    keys.length === 1
+                        ? keyValues.join("_")
+                        : JSON.stringify(keyValues)
             } else {
                 // Fallback: use row index when primary keys are not available
                 // This ensures each row gets its own group for proper entity mapping
@@ -225,8 +238,21 @@ export class RawSqlResultsToEntityTransformer {
             metadata,
         )
         // if we have at least one selected column then return this entity
-        // since entity must have at least primary columns to be really selected and transformed into entity
-        if (hasColumns) return entity
+        // since entity must have at least primary columns to be really selected and transformed into entity;
+        // when every selected column is null, a non-null primary key still tells a real row from a missing join
+        if (
+            hasColumns ||
+            (this.getColumnsToProcess(alias.name, metadata).some(
+                ([key]) => rawResults[0][key] !== undefined,
+            ) &&
+                metadata.primaryColumns.some(
+                    (column) =>
+                        rawResults[0][
+                            this.buildAlias(alias.name, column.databaseName)
+                        ] != null,
+                ))
+        )
+            return entity
 
         // if we don't have any selected column we should not return entity,
         // except for the case when entity only contain a primary column as a relation to another entity
