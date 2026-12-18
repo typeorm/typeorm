@@ -6,8 +6,8 @@ runs:
   steps:
     - uses: ./.github/actions/setup-node
       with:
-        working-directory: ./docs
+        working-directory: ./apps/website
 
     - run: pnpm run build
       shell: bash
-      working-directory: ./docs
+      working-directory: ./apps/website
