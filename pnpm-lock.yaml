@@ -370,9 +370,6 @@ importers:
       ansis:
         specifier: ^4.5.0
         version: 4.5.0
-      dayjs:
-        specifier: ^1.11.23
-        version: 1.11.23
       debug:
         specifier: ^4.4.3
         version: 4.4.3(supports-color@8.1.1)
@@ -4352,9 +4349,6 @@ packages:
   data-uri-to-buffer@4.0.1:
     resolution: {integrity: sha512-0R9ikRb668HB7QDxT1vkpuUBtqc53YyAwMwGeUFKRojY/NWKvdZ+9UYtRfGmhqNbRkTSVpMbmyhXipFFv2cb/A==}
     engines: {node: '>= 12'}
-
-  dayjs@1.11.23:
-    resolution: {integrity: sha512-QDTCU0M0MxR3hQfnlDJfwekQiaanm1ubOD231u73WBckQ/fsamwRLiE2GBz6D3a/xF1NgfiDLJjXBa1hYOYTtQ==}
 
   debounce@1.2.1:
     resolution: {integrity: sha512-XRRe6Glud4rd/ZGQfiV1ruXSfbvfJedlV9Y6zOlP+2K04vBYiJEte6stfFkCP03aMnY5tsipamumUjL14fofug==}
@@ -14261,8 +14255,6 @@ snapshots:
   csstype@3.2.4: {}
 
   data-uri-to-buffer@4.0.1: {}
-
-  dayjs@1.11.23: {}
 
   debounce@1.2.1: {}
 
