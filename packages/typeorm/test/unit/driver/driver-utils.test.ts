@@ -1,5 +1,6 @@
 import { expect } from "chai"
 import { DriverUtils } from "../../../src/driver/DriverUtils"
+import { MongoDriver } from "../../../src/driver/mongodb/MongoDriver"
 
 describe("driver > DriverUtils > connection url parsing", () => {
     it("should parse a bracketed IPv6 host with a port", () => {
@@ -28,6 +29,17 @@ describe("driver > DriverUtils > connection url parsing", () => {
 
         expect(options.host).to.equal("::1")
         expect(options.port).to.equal(27017)
+    })
+
+    it("should keep IPv6 brackets when rebuilding a MongoDB url", () => {
+        const options = DriverUtils.buildMongoDBDriverOptions({
+            url: "mongodb://user:pass@[::1]:27017/mydb",
+        })
+        const driver = Object.create(MongoDriver.prototype)
+
+        expect(driver.buildConnectionUrl(options)).to.equal(
+            "mongodb://user:pass@[::1]:27017/mydb",
+        )
     })
 
     it("should still parse a regular host and port", () => {
