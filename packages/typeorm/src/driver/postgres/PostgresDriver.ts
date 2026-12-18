@@ -1483,6 +1483,12 @@ export class PostgresDriver implements Driver {
             )
             if (!tableColumn) return false // we don't need new columns, we only need exist and changed
 
+            // a generated uuid column with a custom default loads as a plain column with that default
+            const hasSameUuidDefault =
+                columnMetadata.generationStrategy === "uuid" &&
+                columnMetadata.default !== undefined &&
+                this.defaultEqual(columnMetadata, tableColumn)
+
             const isColumnChanged =
                 tableColumn.name !== columnMetadata.databaseName ||
                 tableColumn.type !== this.normalizeType(columnMetadata) ||
@@ -1508,7 +1514,8 @@ export class PostgresDriver implements Driver {
                         columnMetadata.enum.map((val) => val + ""),
                     )
                 ) || // enums in postgres are always strings
-                tableColumn.isGenerated !== columnMetadata.isGenerated ||
+                (tableColumn.isGenerated !== columnMetadata.isGenerated &&
+                    !hasSameUuidDefault) ||
                 // Spatial columns declared without a feature type or SRID are
                 // created as plain geometry, which PostGIS reports back as
                 // "Geometry" with SRID 0, so compare against those defaults.

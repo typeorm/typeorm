@@ -2182,13 +2182,18 @@ export class PostgresQueryRunner
 
                 if (newColumn.generationStrategy === "uuid") {
                     if (newColumn.isGenerated === true) {
+                        // mark default as changed to prevent double update
+                        defaultValueChanged = true
                         upQueries.push(
                             new Query(
                                 `ALTER TABLE ${this.escapePath(
                                     table,
                                 )} ALTER COLUMN "${
                                     newColumn.name
-                                }" SET DEFAULT ${this.driver.uuidGenerator}`,
+                                }" SET DEFAULT ${
+                                    newColumn.default ??
+                                    this.driver.uuidGenerator
+                                }`,
                             ),
                         )
                         downQueries.push(
