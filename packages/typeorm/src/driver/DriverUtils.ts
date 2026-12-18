@@ -183,7 +183,7 @@ export class DriverUtils {
         if (afterBase === "") afterBase = undefined
 
         const { username, password, hostAndPort } = this.parseCredentials(base)
-        const [host, port] = hostAndPort.split(":")
+        const { host, port } = this.parseHostAndPort(hostAndPort)
 
         return {
             type: type,
@@ -245,7 +245,7 @@ export class DriverUtils {
         if (replicaSet) {
             hostReplicaSet = hostAndPort
         } else {
-            ;[host, port] = hostAndPort.split(":")
+            ;({ host, port } = this.parseHostAndPort(hostAndPort))
         }
 
         const connectionUrl: any = {
@@ -264,6 +264,27 @@ export class DriverUtils {
         }
 
         return connectionUrl
+    }
+
+    
+    private static parseHostAndPort(hostAndPort: string): {
+        host: string
+        port: string | undefined
+    } {
+        if (hostAndPort.startsWith("[")) {
+            // bracketed IPv6 literal, e.g. [::1]:5432 or [2001:db8::1]
+            const closingBracket = hostAndPort.indexOf("]")
+            if (closingBracket !== -1) {
+                const host = hostAndPort.slice(1, closingBracket)
+                const rest = hostAndPort.slice(closingBracket + 1)
+                return {
+                    host,
+                    port: rest.startsWith(":") ? rest.slice(1) : undefined,
+                }
+            }
+        }
+        const [host, port] = hostAndPort.split(":")
+        return { host, port }
     }
 
     private static parseCredentials(base: string): {
