@@ -5,6 +5,74 @@ import type { ColumnMetadata } from "../metadata/ColumnMetadata"
 import type { UpdateResult } from "./result/UpdateResult"
 import type { InsertResult } from "./result/InsertResult"
 import { TypeORMError } from "../error"
+import { OrmUtils } from "../util/OrmUtils"
+
+export interface OracleUpdateReturningColumns {
+    publicColumns: ColumnMetadata[]
+    matchKeyColumns: ColumnMetadata[]
+    allColumns: ColumnMetadata[]
+}
+
+/**
+ * Returns the column layout used for structured Oracle UPDATE, soft-delete,
+ * and restore RETURNING clauses when entities must be refreshed from the rows.
+ *
+ * @param expressionMap Query expression map for the update operation.
+ * @returns Public columns, internal primary key columns, and combined bind order.
+ */
+export function getOracleUpdateReturningColumns(
+    expressionMap: QueryExpressionMap,
+): OracleUpdateReturningColumns {
+    const metadata = expressionMap.mainAlias?.hasMetadata
+        ? expressionMap.mainAlias.metadata
+        : undefined
+    if (
+        !metadata ||
+        !expressionMap.updateEntity ||
+        expressionMap.whereEntities.length === 0 ||
+        typeof expressionMap.returning === "string" ||
+        (expressionMap.queryType !== "update" &&
+            expressionMap.queryType !== "soft-delete" &&
+            expressionMap.queryType !== "restore")
+    ) {
+        return { publicColumns: [], matchKeyColumns: [], allColumns: [] }
+    }
+
+    const publicColumns: ColumnMetadata[] = []
+    const pushUnique = (column: ColumnMetadata) => {
+        if (!publicColumns.includes(column)) {
+            publicColumns.push(column)
+        }
+    }
+
+    if (Array.isArray(expressionMap.returning)) {
+        for (const columnPath of expressionMap.returning) {
+            for (const column of metadata.findColumnsWithPropertyPath(
+                columnPath,
+            )) {
+                pushUnique(column)
+            }
+        }
+    }
+
+    for (const column of expressionMap.extraReturningColumns) {
+        pushUnique(column)
+    }
+
+    if (publicColumns.length === 0) {
+        return { publicColumns: [], matchKeyColumns: [], allColumns: [] }
+    }
+
+    const matchKeyColumns = metadata.primaryColumns.filter(
+        (column) => !publicColumns.includes(column),
+    )
+
+    return {
+        publicColumns,
+        matchKeyColumns,
+        allColumns: [...publicColumns, ...matchKeyColumns],
+    }
+}
 
 /**
  * Updates entity with returning results in the entity insert and update operations.
@@ -36,6 +104,15 @@ export class ReturningResultsEntityUpdator {
         const metadata = this.expressionMap.mainAlias!.metadata
         const driver = this.queryRunner.dataSource.driver
 
+        if (
+            driver.options.type === "oracle" &&
+            typeof this.expressionMap.returning !== "string" &&
+            driver.isReturningSqlSupported("update")
+        ) {
+            this.updateOracleReturningResults(updateResult, entities)
+            return
+        }
+
         // A custom Oracle RETURNING clause defines its own output binds, so the
         // result cannot be mapped back to entity columns. The raw result is left
         // untouched and the entities are reloaded with a separate query instead.
@@ -50,24 +127,6 @@ export class ReturningResultsEntityUpdator {
             entities.map(async (entity, entityIndex) => {
                 // if database supports returning/output statement then we already should have updating values in the raw data returned by insert query
                 if (canUseReturningResult) {
-                    if (
-                        this.queryRunner.dataSource.driver.options.type ===
-                            "oracle" &&
-                        Array.isArray(updateResult.raw) &&
-                        this.expressionMap.extraReturningColumns.length > 0
-                    ) {
-                        updateResult.raw = updateResult.raw.reduce(
-                            (newRaw, rawItem, rawItemIndex) => {
-                                newRaw[
-                                    this.expressionMap.extraReturningColumns[
-                                        rawItemIndex
-                                    ].databaseName
-                                ] = rawItem[0]
-                                return newRaw
-                            },
-                            {} as ObjectLiteral,
-                        )
-                    }
                     const result = Array.isArray(updateResult.raw)
                         ? updateResult.raw[entityIndex]
                         : updateResult.raw
@@ -288,6 +347,112 @@ export class ReturningResultsEntityUpdator {
             insertResult.identifiers.push(entityId)
             insertResult.generatedMaps.push(generatedMaps[entityIndex])
         })
+    }
+
+    /**
+     * Converts Oracle column-oriented outBinds from structured UPDATE,
+     * soft-delete, or restore RETURNING clauses into row objects, strips
+     * internal primary key binds, and matches each returned row back to its
+     * entity by primary key.
+     *
+     * @param updateResult Update result containing Oracle column-oriented outBinds.
+     * @param entities Entities supplied to `whereEntity()` to refresh in place.
+     */
+    private updateOracleReturningResults(
+        updateResult: UpdateResult,
+        entities: ObjectLiteral[],
+    ): void {
+        const metadata = this.expressionMap.mainAlias!.metadata
+        const driver = this.queryRunner.dataSource.driver
+        const { publicColumns, matchKeyColumns, allColumns } =
+            getOracleUpdateReturningColumns(this.expressionMap)
+
+        if (
+            allColumns.length === 0 ||
+            !Array.isArray(updateResult.raw) ||
+            updateResult.raw.length === 0 ||
+            updateResult.raw.length !== allColumns.length ||
+            !updateResult.raw.every(Array.isArray)
+        ) {
+            return
+        }
+
+        const outBinds = updateResult.raw as unknown[][]
+        const rowCount = outBinds[0].length
+        const publicRows: ObjectLiteral[] = []
+        const rowsWithKeys: {
+            idMap: ObjectLiteral | undefined
+            generatedMap: ObjectLiteral | undefined
+        }[] = []
+
+        for (let rowIndex = 0; rowIndex < rowCount; rowIndex++) {
+            const publicRow: ObjectLiteral = {}
+            const matchKeyRow: ObjectLiteral = {}
+
+            for (
+                let columnIndex = 0;
+                columnIndex < allColumns.length;
+                columnIndex++
+            ) {
+                const column = allColumns[columnIndex]
+                const value = outBinds[columnIndex][rowIndex]
+                if (columnIndex < publicColumns.length) {
+                    publicRow[column.databaseName] = value
+                } else {
+                    matchKeyRow[column.databaseName] = value
+                }
+            }
+
+            const generatedMap = driver.createGeneratedMap(metadata, publicRow)
+            let idMap: ObjectLiteral | undefined
+            if (matchKeyColumns.length === 0) {
+                idMap = generatedMap
+                    ? metadata.getEntityIdMap(generatedMap)
+                    : undefined
+            } else {
+                const matchKeyMap = driver.createGeneratedMap(
+                    metadata,
+                    matchKeyRow,
+                )
+                idMap = metadata.primaryColumns.reduce<
+                    ObjectLiteral | undefined
+                >((map, primaryColumn) => {
+                    if (!map) return undefined
+                    const source = matchKeyColumns.includes(primaryColumn)
+                        ? matchKeyMap
+                        : generatedMap
+                    const value = source
+                        ? primaryColumn.getEntityValueMap(source)
+                        : undefined
+                    if (value === undefined || value === null) return undefined
+                    return OrmUtils.mergeDeep(map, value)
+                }, {})
+            }
+
+            publicRows.push(publicRow)
+            rowsWithKeys.push({ idMap, generatedMap })
+        }
+
+        updateResult.raw = publicRows
+
+        for (const entity of entities) {
+            const entityIdMap = metadata.getEntityIdMap(entity)
+            if (!entityIdMap) continue
+
+            const matchedRow = rowsWithKeys.find(
+                (entry) =>
+                    entry.idMap !== undefined &&
+                    OrmUtils.compareIds(entityIdMap, entry.idMap),
+            )
+            if (!matchedRow?.generatedMap) continue
+
+            this.queryRunner.manager.merge(
+                metadata.target as any,
+                entity,
+                matchedRow.generatedMap,
+            )
+            updateResult.generatedMaps.push(matchedRow.generatedMap)
+        }
     }
 
     /**
