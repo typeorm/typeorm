@@ -83,8 +83,11 @@ export class MigrationExecutor {
             }
 
             await queryRunner.beforeMigration()
-            await (migration.instance as any).up(queryRunner)
-            await queryRunner.afterMigration()
+            try {
+                await (migration.instance as any).up(queryRunner)
+            } finally {
+                await queryRunner.afterMigration()
+            }
             await this.insertExecutedMigration(queryRunner, migration)
 
             return migration
@@ -382,6 +385,10 @@ export class MigrationExecutor {
                     // we throw original error even if rollback thrown an error
                     await queryRunner.rollbackTransaction()
                 } catch (rollbackError) {}
+
+                try {
+                    await queryRunner.afterMigration()
+                } catch (afterMigrationError) {}
             }
 
             throw err
@@ -463,8 +470,11 @@ export class MigrationExecutor {
         try {
             if (!this.fake) {
                 await queryRunner.beforeMigration()
-                await migrationToRevert.instance!.down(queryRunner)
-                await queryRunner.afterMigration()
+                try {
+                    await migrationToRevert.instance!.down(queryRunner)
+                } finally {
+                    await queryRunner.afterMigration()
+                }
             }
 
             await this.deleteExecutedMigration(queryRunner, migrationToRevert)
