@@ -435,15 +435,58 @@ export class ReturningResultsEntityUpdator {
 
         updateResult.raw = publicRows
 
+        const valuesSet =
+            this.expressionMap.queryType === "update"
+                ? this.expressionMap.valuesSet
+                : undefined
+        const updatedPrimaryKeyMaps: ObjectLiteral[] = []
+        let hasDynamicPrimaryKeyUpdate = false
+
+        if (
+            valuesSet &&
+            typeof valuesSet === "object" &&
+            !Array.isArray(valuesSet)
+        ) {
+            for (const primaryColumn of metadata.primaryColumns) {
+                if (primaryColumn.isUpdate === false) continue
+
+                const value = primaryColumn.getEntityValue(valuesSet)
+                if (value === undefined) continue
+
+                if (typeof value === "function") {
+                    hasDynamicPrimaryKeyUpdate = true
+                } else {
+                    updatedPrimaryKeyMaps.push(
+                        primaryColumn.createValueMap(value),
+                    )
+                }
+            }
+        }
+
         for (const entity of entities) {
             const entityIdMap = metadata.getEntityIdMap(entity)
             if (!entityIdMap) continue
 
-            const matchedRow = rowsWithKeys.find(
-                (entry) =>
-                    entry.idMap !== undefined &&
-                    OrmUtils.compareIds(entityIdMap, entry.idMap),
-            )
+            const expectedIdMap =
+                updatedPrimaryKeyMaps.length > 0
+                    ? OrmUtils.mergeDeep(
+                          {} as ObjectLiteral,
+                          entityIdMap,
+                          ...updatedPrimaryKeyMaps,
+                      )
+                    : entityIdMap
+
+            const matchedRow =
+                rowsWithKeys.find(
+                    (entry) =>
+                        entry.idMap !== undefined &&
+                        OrmUtils.compareIds(expectedIdMap, entry.idMap),
+                ) ??
+                (hasDynamicPrimaryKeyUpdate &&
+                entities.length === 1 &&
+                rowsWithKeys.length === 1
+                    ? rowsWithKeys[0]
+                    : undefined)
             if (!matchedRow?.generatedMap) continue
 
             this.queryRunner.manager.merge(

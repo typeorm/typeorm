@@ -21,7 +21,9 @@ function makeColumn(
         propertyName: propertyPath,
         databaseName,
         isPrimary,
+        isUpdate: true,
         createValueMap: (value: unknown) => ({ [propertyPath]: value }),
+        getEntityValue: (entity: ObjectLiteral) => entity[propertyPath],
         getEntityValueMap: (entity: ObjectLiteral) =>
             entity[propertyPath] === undefined || entity[propertyPath] === null
                 ? undefined
@@ -33,6 +35,7 @@ function makeFixture(options: {
     columns: ColumnMetadata[]
     extraReturningColumns?: ColumnMetadata[]
     returning?: string[]
+    valuesSet?: ObjectLiteral | ObjectLiteral[]
     whereEntities: ObjectLiteral[]
     queryType?: "update" | "soft-delete" | "restore"
     transformFrom?: (column: ColumnMetadata, value: unknown) => unknown
@@ -60,6 +63,7 @@ function makeFixture(options: {
         updateEntity: true,
         returning: options.returning,
         extraReturningColumns: options.extraReturningColumns ?? [],
+        valuesSet: options.valuesSet,
         whereEntities: options.whereEntities,
         mainAlias: {
             hasMetadata: true,
@@ -277,5 +281,214 @@ describe("ReturningResultsEntityUpdator (Oracle structured UPDATE RETURNING)", (
         expect(unexpectedResult.raw).to.deep.equal([{ version: 9 }])
         expect(unexpectedResult.generatedMaps).to.deep.equal([])
         expect(missing.version).to.equal(7)
+    })
+
+    it("matches a single entity when valuesSet updates its primary key with a literal value", async () => {
+        const idCol = makeColumn("id", "id", true)
+        const titleCol = makeColumn("title", "title")
+        const versionCol = makeColumn("version", "version")
+
+        const implicitEntity = { id: 1, title: "before", version: 1 }
+        const implicitFixture = makeFixture({
+            columns: [idCol, titleCol, versionCol],
+            extraReturningColumns: [versionCol],
+            valuesSet: { id: 10, title: "after" },
+            whereEntities: [implicitEntity],
+        })
+        const implicitResult = new UpdateResult()
+        implicitResult.raw = [[2], [10]]
+
+        await new ReturningResultsEntityUpdator(
+            implicitFixture.queryRunner,
+            implicitFixture.expressionMap,
+        ).update(implicitResult, [implicitEntity])
+
+        expect(implicitResult.raw).to.deep.equal([{ version: 2 }])
+        expect(implicitResult.generatedMaps).to.deep.equal([{ version: 2 }])
+        expect(implicitEntity).to.deep.equal({
+            id: 1,
+            title: "before",
+            version: 2,
+        })
+
+        const explicitEntity = { id: 2, title: "before", version: 5 }
+        const explicitFixture = makeFixture({
+            columns: [idCol, titleCol, versionCol],
+            returning: ["id", "version"],
+            extraReturningColumns: [versionCol],
+            valuesSet: { id: 20, title: "after" },
+            whereEntities: [explicitEntity],
+        })
+        const explicitResult = new UpdateResult()
+        explicitResult.raw = [[20], [6]]
+
+        await new ReturningResultsEntityUpdator(
+            explicitFixture.queryRunner,
+            explicitFixture.expressionMap,
+        ).update(explicitResult, [explicitEntity])
+
+        expect(explicitResult.raw).to.deep.equal([{ id: 20, version: 6 }])
+        expect(explicitResult.generatedMaps).to.deep.equal([
+            { id: 20, version: 6 },
+        ])
+        expect(explicitEntity).to.deep.equal({
+            id: 20,
+            title: "before",
+            version: 6,
+        })
+    })
+
+    it("matches composite primary key batch rows when valuesSet updates a shared primary key column", async () => {
+        const tenantIdCol = makeColumn("tenantId", "tenant_id", true)
+        const itemCodeCol = makeColumn("itemCode", "item_code", true)
+        const titleCol = makeColumn("title", "item_title")
+        const versionCol = makeColumn("version", "item_version")
+
+        const first = {
+            tenantId: 1,
+            itemCode: "A",
+            title: "old-a",
+            version: 1,
+        }
+        const second = {
+            tenantId: 2,
+            itemCode: "B",
+            title: "old-b",
+            version: 5,
+        }
+        const missing = {
+            tenantId: 9,
+            itemCode: "MISSING",
+            title: "stay",
+            version: 99,
+        }
+
+        const { expressionMap, queryRunner } = makeFixture({
+            columns: [tenantIdCol, itemCodeCol, titleCol, versionCol],
+            returning: ["title"],
+            extraReturningColumns: [versionCol],
+            valuesSet: { tenantId: 20, title: "moved" },
+            whereEntities: [missing, second, first],
+        })
+
+        const updateResult = new UpdateResult()
+        // Returned rows arrive in [first, second] order with the updated tenantId
+        updateResult.raw = [
+            ["moved", "moved"],
+            [2, 6],
+            [20, 20],
+            ["A", "B"],
+        ]
+
+        await new ReturningResultsEntityUpdator(
+            queryRunner,
+            expressionMap,
+        ).update(updateResult, [missing, second, first])
+
+        expect(updateResult.raw).to.deep.equal([
+            { item_title: "moved", item_version: 2 },
+            { item_title: "moved", item_version: 6 },
+        ])
+        expect(missing).to.deep.equal({
+            tenantId: 9,
+            itemCode: "MISSING",
+            title: "stay",
+            version: 99,
+        })
+        expect(second).to.deep.equal({
+            tenantId: 2,
+            itemCode: "B",
+            title: "moved",
+            version: 6,
+        })
+        expect(first).to.deep.equal({
+            tenantId: 1,
+            itemCode: "A",
+            title: "moved",
+            version: 2,
+        })
+        expect(updateResult.generatedMaps).to.deep.equal([
+            { title: "moved", version: 6 },
+            { title: "moved", version: 2 },
+        ])
+    })
+
+    it("falls back to the single returned row for a SQL expression primary key update only when unambiguous", async () => {
+        const idCol = makeColumn("id", "id", true)
+        const titleCol = makeColumn("title", "title")
+        const versionCol = makeColumn("version", "version")
+
+        const single = { id: 1, title: "before", version: 1 }
+        const singleFixture = makeFixture({
+            columns: [idCol, titleCol, versionCol],
+            returning: ["id", "version"],
+            extraReturningColumns: [versionCol],
+            valuesSet: { id: () => '"id" + 100', title: "after" },
+            whereEntities: [single],
+        })
+        const singleResult = new UpdateResult()
+        singleResult.raw = [[101], [2]]
+
+        await new ReturningResultsEntityUpdator(
+            singleFixture.queryRunner,
+            singleFixture.expressionMap,
+        ).update(singleResult, [single])
+
+        expect(singleResult.raw).to.deep.equal([{ id: 101, version: 2 }])
+        expect(singleResult.generatedMaps).to.deep.equal([
+            { id: 101, version: 2 },
+        ])
+        expect(single).to.deep.equal({ id: 101, title: "before", version: 2 })
+
+        const first = { id: 1, title: "one", version: 1 }
+        const second = { id: 2, title: "two", version: 5 }
+        const batchFixture = makeFixture({
+            columns: [idCol, titleCol, versionCol],
+            returning: ["id", "version"],
+            extraReturningColumns: [versionCol],
+            valuesSet: { id: () => '"id" + 100', title: "after" },
+            whereEntities: [first, second],
+        })
+        const batchResult = new UpdateResult()
+        batchResult.raw = [
+            [102, 101],
+            [6, 2],
+        ]
+
+        await new ReturningResultsEntityUpdator(
+            batchFixture.queryRunner,
+            batchFixture.expressionMap,
+        ).update(batchResult, [first, second])
+
+        expect(batchResult.generatedMaps).to.deep.equal([])
+        expect(first.version).to.equal(1)
+        expect(second.version).to.equal(5)
+    })
+
+    it("does not match a redirected row when valuesSet does not update the primary key", async () => {
+        const idCol = makeColumn("id", "id", true)
+        const titleCol = makeColumn("title", "title")
+        const versionCol = makeColumn("version", "version")
+
+        const first = { id: 1, title: "first", version: 1 }
+        const { expressionMap, queryRunner } = makeFixture({
+            columns: [idCol, titleCol, versionCol],
+            returning: ["title", "version"],
+            extraReturningColumns: [versionCol],
+            valuesSet: { id: undefined, title: "after" },
+            whereEntities: [first],
+        })
+        const updateResult = new UpdateResult()
+        // Returned row belongs to id 2, not id 1
+        updateResult.raw = [["after"], [6], [2]]
+
+        await new ReturningResultsEntityUpdator(
+            queryRunner,
+            expressionMap,
+        ).update(updateResult, [first])
+
+        expect(updateResult.raw).to.deep.equal([{ title: "after", version: 6 }])
+        expect(updateResult.generatedMaps).to.deep.equal([])
+        expect(first).to.deep.equal({ id: 1, title: "first", version: 1 })
     })
 })

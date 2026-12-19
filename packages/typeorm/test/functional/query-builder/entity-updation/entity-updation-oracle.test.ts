@@ -790,4 +790,140 @@ describe("query builder > Oracle update returning", () => {
                 ).to.deep.equal([5, 2])
             }),
         ))
+
+    it("refreshes a single entity when updating its primary key with a literal value", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const repository = dataSource.getRepository(Post)
+                const [first, second] = await repository.save([
+                    { title: "first", version: 1 },
+                    { title: "second", version: 5 },
+                ])
+                const newFirstId = first.id + 1000
+                const newSecondId = second.id + 2000
+
+                const implicitResult = await repository
+                    .createQueryBuilder()
+                    .update()
+                    .set({ id: newFirstId, title: "after-implicit" })
+                    .whereEntity(first)
+                    .execute()
+
+                expect(implicitResult.raw).to.have.length(1)
+                expect(implicitResult.raw[0]).to.have.all.keys(
+                    "updateDate",
+                    "version",
+                )
+                expect(implicitResult.raw[0]).to.not.have.property("id")
+                expect(implicitResult.generatedMaps).to.have.length(1)
+                expect(first.version).to.equal(2)
+                const reloadedFirst = await repository.findOneByOrFail({
+                    id: newFirstId,
+                })
+                expect(reloadedFirst.title).to.equal("after-implicit")
+                expect(reloadedFirst.version).to.equal(2)
+                expect(first.updateDate).to.deep.equal(reloadedFirst.updateDate)
+
+                const explicitResult = await repository
+                    .createQueryBuilder()
+                    .update()
+                    .set({ id: newSecondId, title: "after-explicit" })
+                    .whereEntity(second)
+                    .returning(["id", "version"])
+                    .execute()
+
+                expect(explicitResult.raw).to.have.length(1)
+                expect(explicitResult.raw[0]).to.have.all.keys(
+                    "id",
+                    "version",
+                    "updateDate",
+                )
+                expect(explicitResult.generatedMaps).to.have.length(1)
+                expect(second.id).to.equal(newSecondId)
+                expect(second.version).to.equal(6)
+                const reloadedSecond = await repository.findOneByOrFail({
+                    id: newSecondId,
+                })
+                expect(reloadedSecond.title).to.equal("after-explicit")
+                expect(second.updateDate).to.deep.equal(
+                    reloadedSecond.updateDate,
+                )
+            }),
+        ))
+
+    it("matches composite primary key rows when updating a shared primary key column", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const repository = dataSource.getRepository(CompositeKeyItem)
+                const [first, second] = await repository.save([
+                    { tenantId: 1, itemCode: "A", title: "first", version: 1 },
+                    { tenantId: 2, itemCode: "B", title: "second", version: 5 },
+                ])
+                const missing = Object.assign(new CompositeKeyItem(), {
+                    tenantId: 9,
+                    itemCode: "MISSING",
+                    title: "missing",
+                    version: 99,
+                })
+
+                const result = await repository
+                    .createQueryBuilder()
+                    .update()
+                    .set({ tenantId: 20, title: "moved" })
+                    .whereEntity([missing, second, first])
+                    .returning(["title", "version"])
+                    .execute()
+
+                expect(result.raw).to.have.length(2)
+                for (const row of result.raw) {
+                    expect(row).to.have.all.keys(
+                        "item_title",
+                        "item_version",
+                        "updated_at",
+                    )
+                    expect(row).to.not.have.property("tenant_id")
+                    expect(row).to.not.have.property("item_code")
+                }
+
+                expect(missing.title).to.equal("missing")
+                expect(missing.version).to.equal(99)
+                expect(second.title).to.equal("moved")
+                expect(second.version).to.equal(6)
+                expect(first.title).to.equal("moved")
+                expect(first.version).to.equal(2)
+                expect(
+                    result.generatedMaps.map((map) => map.version),
+                ).to.deep.equal([6, 2])
+            }),
+        ))
+
+    it("refreshes a single entity when updating its primary key with a SQL expression", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const repository = dataSource.getRepository(Post)
+                const post = await repository.save({
+                    title: "first",
+                    version: 1,
+                })
+                const expectedId = post.id + 100
+
+                const result = await repository
+                    .createQueryBuilder()
+                    .update()
+                    .set({ id: () => '"id" + 100', title: "expr" })
+                    .whereEntity(post)
+                    .returning(["id", "version"])
+                    .execute()
+
+                expect(result.raw).to.have.length(1)
+                expect(result.generatedMaps).to.have.length(1)
+                expect(post.id).to.equal(expectedId)
+                expect(post.version).to.equal(2)
+                const reloaded = await repository.findOneByOrFail({
+                    id: expectedId,
+                })
+                expect(reloaded.title).to.equal("expr")
+                expect(post.updateDate).to.deep.equal(reloaded.updateDate)
+            }),
+        ))
 })
