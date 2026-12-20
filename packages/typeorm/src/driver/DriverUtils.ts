@@ -266,7 +266,6 @@ export class DriverUtils {
         return connectionUrl
     }
 
-    
     private static parseHostAndPort(hostAndPort: string): {
         host: string
         port: string | undefined
