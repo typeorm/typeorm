@@ -46,14 +46,18 @@ describe("PostgresQueryRunner commit with ROLLBACK command tag", () => {
         })
 
         const queryRunner = dataSource.createQueryRunner()
-        await queryRunner.startTransaction()
+        try {
+            await queryRunner.startTransaction()
 
-        await expect(queryRunner.commitTransaction()).to.be.rejectedWith(
-            QueryFailedError,
-        )
-        expect(queryRunner.isTransactionActive).to.be.false
-        expect(afterCommit.called).to.be.false
-        expect(afterRollback.calledOnce).to.be.true
+            await expect(queryRunner.commitTransaction()).to.be.rejectedWith(
+                QueryFailedError,
+            )
+            expect(queryRunner.isTransactionActive).to.be.false
+            expect(afterCommit.called).to.be.false
+            expect(afterRollback.calledOnce).to.be.true
+        } finally {
+            await queryRunner.release()
+        }
     })
 
     it("rejects dataSource.transaction when caught statement error aborts the transaction before COMMIT", async () => {
@@ -136,11 +140,56 @@ describe("PostgresQueryRunner commit with ROLLBACK command tag", () => {
         })
 
         await queryRunner.startTransaction()
-        await queryRunner.commitTransaction()
+        try {
+            await queryRunner.commitTransaction()
 
-        expect(queryRunner.isTransactionActive).to.be.false
-        expect(afterCommit.calledOnce).to.be.true
-        expect(afterRollback.called).to.be.false
+            expect(queryRunner.isTransactionActive).to.be.false
+            expect(afterCommit.calledOnce).to.be.true
+            expect(afterRollback.called).to.be.false
+        } finally {
+            await queryRunner.release()
+        }
+    })
+
+    it("keeps per-commit command isolated when an overlapping commit resolves during afterQuery", async () => {
+        let commitCalls = 0
+        let releaseDelayedCommit: (() => void) | undefined
+        pgQuery.callsFake((sql: string) => {
+            if (sql === "COMMIT") {
+                commitCalls += 1
+                return Promise.resolve({
+                    command: commitCalls === 1 ? "ROLLBACK" : "COMMIT",
+                    rows: [],
+                    rowCount: null,
+                })
+            }
+            return Promise.resolve({ command: sql, rows: [], rowCount: 0 })
+        })
+
+        const queryRunner = dataSource.createQueryRunner()
+        dataSource.subscribers.push({
+            afterQuery: async (event) => {
+                if (
+                    event.query === "COMMIT" &&
+                    event.rawResults?.command === "ROLLBACK"
+                ) {
+                    await new Promise<void>((resolve) => {
+                        releaseDelayedCommit = resolve
+                    })
+                }
+            },
+        })
+
+        await queryRunner.startTransaction()
+        try {
+            const firstCommit = queryRunner.commitTransaction()
+            await Promise.resolve()
+            await queryRunner.commitTransaction()
+            releaseDelayedCommit?.()
+            await expect(firstCommit).to.be.rejectedWith(QueryFailedError)
+        } finally {
+            await queryRunner.release()
+        }
     })
 
     it("still commits outer transaction after savepoint rollback recovery", async () => {

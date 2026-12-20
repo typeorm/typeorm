@@ -62,9 +62,6 @@ export class PostgresQueryRunner
      */
     protected releaseCallback?: (err: any) => void
 
-    private captureCommitCommand = false
-    private commitCommand?: string
-
     // -------------------------------------------------------------------------
     // Constructor
     // -------------------------------------------------------------------------
@@ -220,17 +217,12 @@ export class PostgresQueryRunner
                 `RELEASE SAVEPOINT typeorm_${this.transactionDepth - 1}`,
             )
         } else {
-            this.captureCommitCommand = true
-            this.commitCommand = undefined
-            try {
-                await this.query("COMMIT")
-            } finally {
-                this.captureCommitCommand = false
-            }
-            const command = this.commitCommand
-            this.commitCommand = undefined
+            let commitCommand: string | undefined
+            await this.executeQuery("COMMIT", undefined, false, (raw) => {
+                commitCommand = raw?.command
+            })
             this.isTransactionActive = false
-            if (command === "ROLLBACK") {
+            if (commitCommand === "ROLLBACK") {
                 this.transactionDepth -= 1
                 await this.broadcaster.broadcast("AfterTransactionRollback")
                 throw new QueryFailedError(
@@ -281,12 +273,18 @@ export class PostgresQueryRunner
         parameters?: any[] | ObjectLiteral,
         useStructuredResult: boolean = false,
     ): Promise<any> {
+        return this.executeQuery(query, parameters, useStructuredResult)
+    }
+
+    private async executeQuery(
+        query: string,
+        parameters?: any[] | ObjectLiteral,
+        useStructuredResult: boolean = false,
+        onRawResult?: (raw: any) => void,
+    ): Promise<any> {
         if (this.isReleased) throw new QueryRunnerAlreadyReleasedError()
         if (parameters && !Array.isArray(parameters))
             throw new NamedPlaceholdersNotSupportedError()
-
-        const shouldCaptureCommitCommand = this.captureCommitCommand
-        this.captureCommitCommand = false
 
         const databaseConnection = await this.connect()
 
@@ -298,9 +296,7 @@ export class PostgresQueryRunner
         try {
             const queryStartTime = DateUtils.performanceNow()
             const raw = await databaseConnection.query(query, parameters)
-            if (shouldCaptureCommitCommand) {
-                this.commitCommand = raw?.command
-            }
+            onRawResult?.(raw)
             // log slow queries if maxQueryExecution time is set
             const maxQueryExecutionTime =
                 this.driver.options.maxQueryExecutionTime
