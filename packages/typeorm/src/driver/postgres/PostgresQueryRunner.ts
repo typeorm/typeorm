@@ -62,6 +62,9 @@ export class PostgresQueryRunner
      */
     protected releaseCallback?: (err: any) => void
 
+    private captureCommitCommand = false
+    private commitCommand?: string
+
     // -------------------------------------------------------------------------
     // Constructor
     // -------------------------------------------------------------------------
@@ -217,8 +220,27 @@ export class PostgresQueryRunner
                 `RELEASE SAVEPOINT typeorm_${this.transactionDepth - 1}`,
             )
         } else {
-            await this.query("COMMIT")
+            this.captureCommitCommand = true
+            this.commitCommand = undefined
+            try {
+                await this.query("COMMIT")
+            } finally {
+                this.captureCommitCommand = false
+            }
+            const command = this.commitCommand
+            this.commitCommand = undefined
             this.isTransactionActive = false
+            if (command === "ROLLBACK") {
+                this.transactionDepth -= 1
+                await this.broadcaster.broadcast("AfterTransactionRollback")
+                throw new QueryFailedError(
+                    "COMMIT",
+                    undefined,
+                    new Error(
+                        "Transaction was rolled back instead of committed.",
+                    ),
+                )
+            }
         }
         this.transactionDepth -= 1
 
@@ -263,6 +285,9 @@ export class PostgresQueryRunner
         if (parameters && !Array.isArray(parameters))
             throw new NamedPlaceholdersNotSupportedError()
 
+        const shouldCaptureCommitCommand = this.captureCommitCommand
+        this.captureCommitCommand = false
+
         const databaseConnection = await this.connect()
 
         this.driver.dataSource.logger.logQuery(query, parameters, this)
@@ -273,6 +298,9 @@ export class PostgresQueryRunner
         try {
             const queryStartTime = DateUtils.performanceNow()
             const raw = await databaseConnection.query(query, parameters)
+            if (shouldCaptureCommitCommand) {
+                this.commitCommand = raw?.command
+            }
             // log slow queries if maxQueryExecution time is set
             const maxQueryExecutionTime =
                 this.driver.options.maxQueryExecutionTime
