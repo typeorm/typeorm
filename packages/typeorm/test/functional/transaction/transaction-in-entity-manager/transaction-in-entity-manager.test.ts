@@ -122,4 +122,55 @@ describe("transaction > transaction with entity manager", () => {
                 expect(category).to.be.null
             }),
         ))
+
+    // Regression for https://github.com/typeorm/typeorm/issues/12645
+    it("should bar straggler writes racing with transaction rollback", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const stragglerErrors: unknown[] = []
+                const stragglerDone: Promise<void>[] = []
+
+                await expect(
+                    dataSource.manager.transaction(async (entityManager) => {
+                        const post = new Post()
+                        post.title = "Rolled back post"
+                        await entityManager.save(post)
+
+                        try {
+                            const invalidPost = new Post()
+                            await entityManager.save(invalidPost)
+                        } catch (error) {
+                            for (const schedule of [
+                                (fn: () => void) => setImmediate(fn),
+                                (fn: () => void) => setTimeout(fn, 0),
+                            ]) {
+                                stragglerDone.push(
+                                    new Promise<void>((resolve) => {
+                                        schedule(() => {
+                                            const leaked = new Post()
+                                            leaked.title = "Leaked post"
+                                            entityManager.save(leaked).then(
+                                                () => resolve(),
+                                                (err: unknown) => {
+                                                    stragglerErrors.push(err)
+                                                    resolve()
+                                                },
+                                            )
+                                        })
+                                    }),
+                                )
+                            }
+                            throw error
+                        }
+                    }),
+                ).to.be.rejected
+
+                await Promise.all(stragglerDone)
+
+                expect(stragglerErrors).to.have.lengthOf(2)
+
+                const posts = await dataSource.manager.find(Post)
+                expect(posts).to.have.lengthOf(0)
+            }),
+        ))
 })

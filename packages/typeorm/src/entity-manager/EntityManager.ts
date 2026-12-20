@@ -14,6 +14,8 @@ import { Repository } from "../repository/Repository"
 import { PlainObjectToNewEntityTransformer } from "../query-builder/transformer/PlainObjectToNewEntityTransformer"
 import { PlainObjectToDatabaseEntityTransformer } from "../query-builder/transformer/PlainObjectToDatabaseEntityTransformer"
 import { TreeRepositoryNotSupportedError, TypeORMError } from "../error"
+import { TransactionScopeChangedError } from "../error/TransactionScopeChangedError"
+import { QueryLock } from "../query-runner/QueryLock"
 import type { QueryRunner } from "../query-runner/QueryRunner"
 import type { SelectQueryBuilder } from "../query-builder/SelectQueryBuilder"
 import type { QueryDeepPartialEntity } from "../query-builder/QueryPartialEntity"
@@ -154,12 +156,96 @@ export class EntityManager {
         const queryRunner =
             this.queryRunner ?? this.dataSource.createQueryRunner()
 
+        const queryLock = new QueryLock()
+        let scopePhase: "idle" | "armed" | "complete" = "idle"
+        let scopeGeneration = 0
+        let scopedManager: EntityManager | undefined
+
+        const executeScoped = async <R>(fn: () => Promise<R>): Promise<R> => {
+            const capturedGeneration = scopeGeneration
+            const releaseLock = await queryLock.acquire()
+            try {
+                if (
+                    scopePhase !== "idle" ||
+                    capturedGeneration !== scopeGeneration ||
+                    queryRunner.isReleased
+                ) {
+                    throw new TransactionScopeChangedError()
+                }
+
+                return await fn()
+            } finally {
+                releaseLock()
+            }
+        }
+
+        const scopedQuery = (
+            query: string,
+            parameters?: unknown[] | ObjectLiteral,
+            useStructuredResult?: boolean,
+        ): Promise<unknown> =>
+            executeScoped(() =>
+                useStructuredResult
+                    ? queryRunner.query(query, parameters, true)
+                    : queryRunner.query(query, parameters),
+            )
+
+        const scopedStream: QueryRunner["stream"] | undefined =
+            typeof queryRunner.stream === "function"
+                ? (query, parameters, onEnd, onError) =>
+                      executeScoped(() =>
+                          queryRunner.stream(query, parameters, onEnd, onError),
+                      )
+                : undefined
+
+        const scopedQueryRunner = new Proxy(queryRunner, {
+            get(target, prop, receiver) {
+                if (prop === "manager") {
+                    return scopedManager ?? target.manager
+                }
+                if (prop === "query") {
+                    return scopedQuery
+                }
+                if (prop === "stream" && scopedStream) {
+                    return scopedStream
+                }
+                return Reflect.get(target, prop, receiver)
+            },
+            set(target, prop, value) {
+                if (prop === "manager") {
+                    scopedManager = value
+                    return true
+                }
+                return Reflect.set(target, prop, value)
+            },
+        })
+
+        const closeTransactionScope = async (): Promise<void> => {
+            if (scopePhase === "complete") {
+                return
+            }
+
+            scopePhase = "armed"
+            const releaseLock = await queryLock.acquire()
+            try {
+                scopeGeneration += 1
+                scopePhase = "complete"
+            } finally {
+                releaseLock()
+            }
+        }
+
+        const transactionalEntityManager =
+            this.dataSource.createEntityManager(scopedQueryRunner)
+
         try {
             await queryRunner.startTransaction(isolation)
-            const result = await runInTransaction(queryRunner.manager)
+            const result = await runInTransaction(transactionalEntityManager)
+            await closeTransactionScope()
             await queryRunner.commitTransaction()
             return result
         } catch (err) {
+            await closeTransactionScope()
             try {
                 // we throw original error even if rollback thrown an error
                 await queryRunner.rollbackTransaction()
