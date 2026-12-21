@@ -453,12 +453,28 @@ export class MigrationExecutor {
         )
         this.dataSource.logger.logSchemaBuild(`Now reverting it...`)
 
-        // Only a single migration is reverted, so the `all` and `each` modes
-        // are equivalent here: both wrap the revert in a transaction by default.
-        // The migration can override that default with its own `transaction`
-        // property, e.g. to run `DROP INDEX CONCURRENTLY` in `down`.
-        // Unlike when running migrations, the override is honored in `all` mode
-        // too, since there are no other migrations sharing the transaction.
+        // As when running migrations, a migration cannot opt out of the
+        // transaction when the global transaction mode is `all`.
+        // Setting `transaction` to `true` is allowed, since a single migration
+        // is reverted in a transaction in the `all` mode anyway.
+        if (
+            this.transaction === "all" &&
+            migrationToRevert.instance?.transaction === false
+        ) {
+            const error = new ForbiddenTransactionModeOverrideError([
+                migrationToRevert,
+            ])
+            this.dataSource.logger.logMigration(
+                `Migration revert failed, error: ${error.message}`,
+            )
+            // if query runner was created by us then release it
+            if (!this.queryRunner) await queryRunner.release()
+            throw error
+        }
+
+        // By default the revert runs in a transaction unless the transaction
+        // mode is `none`. The migration can override that default with its own
+        // `transaction` property, e.g. to run `DROP INDEX CONCURRENTLY` in `down`.
         migrationToRevert.transaction =
             migrationToRevert.instance?.transaction ??
             this.transaction !== "none"

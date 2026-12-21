@@ -21,7 +21,7 @@ By default, TypeORM will run all your migrations within a single wrapping transa
 This corresponds to the `--transaction all` flag.
 If you require more fine grained transaction control, you can use the `--transaction each` flag to wrap every migration individually, or the `--transaction none` flag to opt out of wrapping the migrations in transactions altogether.
 
-In addition to these flags, you can also override the transaction behavior on a per-migration basis by setting the `transaction` property on the `MigrationInterface` to `true` or `false`. When running migrations, this only works in the `each` or `none` transaction mode.
+In addition to these flags, you can also override the transaction behavior on a per-migration basis by setting the `transaction` property on the `MigrationInterface` to `true` or `false`. This only works in the `each` or `none` transaction mode.
 
 ```typescript
 import { MigrationInterface, QueryRunner } from "typeorm"
@@ -41,4 +41,4 @@ export class AddIndexTIMESTAMP implements MigrationInterface {
 }
 ```
 
-The `transaction` property is also respected when reverting a migration, so `down` in the example above is executed outside of a transaction. Since `migration:revert` only reverts a single migration, the override works in every transaction mode, including `all`.
+The `transaction` property is also respected when reverting a migration, so `down` in the example above is executed outside of a transaction. As with running migrations, a migration cannot opt out of the transaction in the `all` transaction mode: reverting a migration that sets `transaction` to `false` fails, so use `--transaction each` or `--transaction none`.

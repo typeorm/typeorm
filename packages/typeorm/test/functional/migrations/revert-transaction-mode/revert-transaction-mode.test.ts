@@ -1,6 +1,7 @@
 import "reflect-metadata"
 import { expect } from "chai"
 import type { DataSource } from "../../../../src/data-source/DataSource"
+import { ForbiddenTransactionModeOverrideError } from "../../../../src/error/ForbiddenTransactionModeOverrideError"
 import {
     closeTestingConnections,
     createTestingConnections,
@@ -12,8 +13,6 @@ import { InsertUserFailingRevert0000000000003 } from "./migration/0000000000003-
 import { InsertUserFailingRevertInTransaction0000000000004 } from "./migration/0000000000004-InsertUserFailingRevertInTransaction"
 
 describe("migrations > revert > transaction mode", () => {
-    const transactionModes = ["all", "each", "none"] as const
-
     const countUsers = async (dataSource: DataSource) => {
         const [{ count }] = await dataSource.query(
             `SELECT COUNT(*)::int AS "count" FROM "users"`,
@@ -50,11 +49,26 @@ describe("migrations > revert > transaction mode", () => {
             }
         }
 
-        for (const transaction of transactionModes) {
+        it(`should fail to be reverted when transaction mode is "all"`, () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    await dataSource.runMigrations({ transaction: "each" })
+
+                    await dataSource
+                        .undoLastMigration({ transaction: "all" })
+                        .should.be.rejectedWith(
+                            ForbiddenTransactionModeOverrideError,
+                            'Migrations "CreateIndexConcurrently0000000000002" override the transaction mode, but the global transaction mode is "all"',
+                        )
+
+                    expect(await hasIndex(dataSource)).to.be.true
+                }),
+            ))
+
+        for (const transaction of ["each", "none"] as const) {
             it(`should not be reverted in a transaction when transaction mode is "${transaction}"`, () =>
                 Promise.all(
                     dataSources.map(async (dataSource) => {
-                        // overrides are forbidden when running in the `all` mode
                         await dataSource.runMigrations({ transaction: "each" })
                         expect(await hasIndex(dataSource)).to.be.true
 
@@ -85,7 +99,7 @@ describe("migrations > revert > transaction mode", () => {
         beforeEach(() => reloadTestingDatabases(dataSources))
         after(() => closeTestingConnections(dataSources))
 
-        for (const transaction of transactionModes) {
+        for (const transaction of ["all", "each", "none"] as const) {
             it(`should be rolled back when its revert fails and transaction mode is "${transaction}"`, () =>
                 Promise.all(
                     dataSources.map(async (dataSource) => {
