@@ -453,9 +453,19 @@ export class MigrationExecutor {
         )
         this.dataSource.logger.logSchemaBuild(`Now reverting it...`)
 
+        // Only a single migration is reverted, so the `all` and `each` modes
+        // are equivalent here: both wrap the revert in a transaction by default.
+        // The migration can override that default with its own `transaction`
+        // property, e.g. to run `DROP INDEX CONCURRENTLY` in `down`.
+        // Unlike when running migrations, the override is honored in `all` mode
+        // too, since there are no other migrations sharing the transaction.
+        migrationToRevert.transaction =
+            migrationToRevert.instance?.transaction ??
+            this.transaction !== "none"
+
         // start transaction if its not started yet
         let transactionStartedByUs = false
-        if (this.transaction !== "none" && !queryRunner.isTransactionActive) {
+        if (migrationToRevert.transaction && !queryRunner.isTransactionActive) {
             await queryRunner.startTransaction()
             transactionStartedByUs = true
         }
