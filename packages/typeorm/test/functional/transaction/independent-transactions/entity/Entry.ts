@@ -7,6 +7,6 @@ export class Entry {
     label: string
 
     constructor(label?: string) {
-        if (label) this.label = label
+        if (label !== undefined) this.label = label
     }
 }

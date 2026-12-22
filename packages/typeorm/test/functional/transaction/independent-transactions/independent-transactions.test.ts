@@ -301,10 +301,13 @@ describe("transaction > independent transactions", () => {
             `        await manager.transaction(async (nested) => {`,
             `            await nested.query("INSERT INTO entry (label) VALUES ('nested')")`,
             `        })`,
+            `        await dataSource.transaction(async (nested) => {`,
+            `            await nested.query("INSERT INTO entry (label) VALUES ('nested-ds')")`,
+            `        })`,
             `    })`,
             `    const rows = await dataSource.query("SELECT label FROM entry ORDER BY label")`,
             `    await dataSource.destroy()`,
-            `    if (rows.length !== 2) throw new Error("unexpected rows: " + JSON.stringify(rows))`,
+            `    if (rows.length !== 3) throw new Error("unexpected rows: " + JSON.stringify(rows))`,
             `})().catch((error) => { console.error(error); process.exit(1) })`,
         ].join("\n")
 

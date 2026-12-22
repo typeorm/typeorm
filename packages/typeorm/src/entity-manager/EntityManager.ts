@@ -34,6 +34,7 @@ import { buildSqlTag } from "../util/SqlTagUtils"
 import { OrmUtils } from "../util/OrmUtils"
 import {
     getTransactionScope,
+    isTransactionScopeSupported,
     runInTransactionScope,
     type TransactionScope,
 } from "../util/TransactionScope"
@@ -171,9 +172,11 @@ export class EntityManager {
         // if query runner is already defined in this class, it means this entity manager was already created for a single connection
         // if its not defined we create a new query runner - single connection where we'll execute all our operations
         try {
-            if (isIndependentTransaction)
+            if (isIndependentTransaction && isTransactionScopeSupported())
                 // drivers that use a single connection (e.g. sqlite) serialize
-                // independent transactions with a lock shared by the driver
+                // independent transactions with a lock shared by the driver;
+                // without async context tracking nested calls cannot be
+                // recognized, so the previous behavior is kept instead
                 releaseTransactionLock =
                     await this.dataSource.driver.acquireTransactionLock?.()
 

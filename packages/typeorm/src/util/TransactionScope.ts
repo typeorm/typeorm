@@ -16,20 +16,38 @@ interface TransactionScopeStorage {
 }
 
 let storage: TransactionScopeStorage | undefined
+let storageResolved = false
 
-try {
-    // async context tracking is only available on Node.js
-    const { AsyncLocalStorage } = PlatformTools.load("async_hooks")
-    storage = new AsyncLocalStorage()
-} catch {
-    // platforms without async context tracking use the regular handling
+/**
+ *
+ */
+function getStorage(): TransactionScopeStorage | undefined {
+    if (!storageResolved) {
+        storageResolved = true
+        if (PlatformTools.type === "node") {
+            try {
+                const { AsyncLocalStorage } = PlatformTools.load("async_hooks")
+                storage = new AsyncLocalStorage()
+            } catch {
+                // async context tracking is not available in this runtime
+            }
+        }
+    }
+    return storage
+}
+
+/**
+ * Returns true if the current runtime can track transaction scopes.
+ */
+export function isTransactionScopeSupported(): boolean {
+    return getStorage() !== undefined
 }
 
 /**
  * Returns the transaction scope of the current async context, if any.
  */
 export function getTransactionScope(): TransactionScope | undefined {
-    return storage?.getStore()
+    return getStorage()?.getStore()
 }
 
 /**
@@ -42,5 +60,8 @@ export function runInTransactionScope<T>(
     scope: TransactionScope,
     callback: () => Promise<T>,
 ): Promise<T> {
-    return storage ? storage.run(scope, callback) : callback()
+    const transactionStorage = getStorage()
+    return transactionStorage
+        ? transactionStorage.run(scope, callback)
+        : callback()
 }
