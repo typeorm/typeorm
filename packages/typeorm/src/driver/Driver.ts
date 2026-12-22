@@ -169,6 +169,13 @@ export interface Driver {
     createQueryRunner(mode: ReplicationMode): QueryRunner
 
     /**
+     * Acquires a lock for an independent (root) transaction. Drivers that work
+     * on a single shared connection use it to serialize independent
+     * transactions. Returns a function that releases the lock.
+     */
+    acquireTransactionLock?(): Promise<() => void>
+
+    /**
      * Replaces parameters in the given sql with special escaping character
      * and an array of parameter names to be passed to a query.
      */

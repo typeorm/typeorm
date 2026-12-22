@@ -149,12 +149,24 @@ export class EntityManager {
         if (this.queryRunner?.isReleased)
             throw new QueryRunnerProviderAlreadyReleasedError()
 
+        // a transaction started on a manager which is not bound to an active
+        // transaction is an independent (top-level) transaction
+        const isIndependentTransaction = !this.queryRunner?.isTransactionActive
+
+        let queryRunner = this.queryRunner
+        let releaseTransactionLock: (() => void) | undefined
+
         // if query runner is already defined in this class, it means this entity manager was already created for a single connection
         // if its not defined we create a new query runner - single connection where we'll execute all our operations
-        const queryRunner =
-            this.queryRunner ?? this.dataSource.createQueryRunner()
-
         try {
+            if (isIndependentTransaction)
+                // drivers that use a single connection (e.g. sqlite) serialize
+                // independent transactions with a lock shared by the driver
+                releaseTransactionLock =
+                    await this.dataSource.driver.acquireTransactionLock?.()
+
+            queryRunner ??= this.dataSource.createQueryRunner()
+
             await queryRunner.startTransaction(isolation)
             const result = await runInTransaction(queryRunner.manager)
             await queryRunner.commitTransaction()
@@ -162,13 +174,17 @@ export class EntityManager {
         } catch (err) {
             try {
                 // we throw original error even if rollback thrown an error
-                await queryRunner.rollbackTransaction()
+                await queryRunner?.rollbackTransaction()
             } catch (rollbackError) {}
             throw err
         } finally {
-            if (!this.queryRunner)
-                // if we used a new query runner provider then release it
-                await queryRunner.release()
+            try {
+                if (!this.queryRunner && queryRunner)
+                    // if we used a new query runner provider then release it
+                    await queryRunner.release()
+            } finally {
+                releaseTransactionLock?.()
+            }
         }
     }
 
