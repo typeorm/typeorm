@@ -19,20 +19,20 @@ let storage: TransactionScopeStorage | undefined
 let storageResolved = false
 
 /**
- *
+ * Lazily resolves the async context storage of the current runtime.
  */
 function getStorage(): TransactionScopeStorage | undefined {
-    if (!storageResolved) {
-        storageResolved = true
-        if (PlatformTools.type === "node") {
-            try {
-                const { AsyncLocalStorage } = PlatformTools.load("async_hooks")
-                storage = new AsyncLocalStorage()
-            } catch {
-                // async context tracking is not available in this runtime
-            }
+    if (storageResolved) return storage
+
+    if (PlatformTools.type === "node") {
+        try {
+            const { AsyncLocalStorage } = PlatformTools.load("async_hooks")
+            storage = new AsyncLocalStorage()
+        } catch {
+            // async context tracking is not available in this runtime
         }
     }
+    storageResolved = true
     return storage
 }
 

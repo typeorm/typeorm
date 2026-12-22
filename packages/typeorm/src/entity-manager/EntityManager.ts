@@ -160,6 +160,7 @@ export class EntityManager {
         const scope = getTransactionScope()
         const isReentrantTransaction =
             scope?.active === true && scope.dataSource === this.dataSource
+        const supportsTransactionScope = isTransactionScopeSupported()
 
         // a transaction started on a manager which is not bound to an active
         // transaction is an independent (top-level) transaction
@@ -172,7 +173,7 @@ export class EntityManager {
         // if query runner is already defined in this class, it means this entity manager was already created for a single connection
         // if its not defined we create a new query runner - single connection where we'll execute all our operations
         try {
-            if (isIndependentTransaction && isTransactionScopeSupported())
+            if (isIndependentTransaction && supportsTransactionScope)
                 // drivers that use a single connection (e.g. sqlite) serialize
                 // independent transactions with a lock shared by the driver;
                 // without async context tracking nested calls cannot be
@@ -186,7 +187,7 @@ export class EntityManager {
             await runner.startTransaction(isolation)
 
             let result: T
-            if (isIndependentTransaction && releaseTransactionLock) {
+            if (isIndependentTransaction && supportsTransactionScope) {
                 // nested dataSource.transaction() calls inside the callback
                 // keep using savepoints instead of waiting for the lock
                 const transactionScope: TransactionScope = {
