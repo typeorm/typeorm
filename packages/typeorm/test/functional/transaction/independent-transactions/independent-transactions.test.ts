@@ -1,5 +1,7 @@
 import "reflect-metadata"
 import { expect } from "chai"
+import { execFileSync } from "node:child_process"
+import path from "node:path"
 import {
     closeTestingConnections,
     createTestingConnections,
@@ -250,5 +252,62 @@ describe("transaction > independent transactions", () => {
                 "outer",
             ])
         }
+    })
+
+    it("should keep awaited dataSource.transaction() calls inside a callback nested", async () => {
+        for (const dataSource of dataSources) {
+            await dataSource.transaction(async (manager) => {
+                await manager.save(new Entry("outer"))
+
+                let nestedError: Error | undefined
+                try {
+                    await dataSource.transaction(async (nested) => {
+                        await nested.save(new Entry("nested-rollback"))
+                        throw new Error("Rollback nested")
+                    })
+                } catch (error) {
+                    nestedError = error as Error
+                }
+                expect(nestedError?.message).to.equal("Rollback nested")
+
+                await dataSource.manager.transaction(async (nested) => {
+                    await nested.save(new Entry("nested-commit"))
+                })
+            })
+
+            expect(await labelsOf(dataSource)).to.deep.equal([
+                "nested-commit",
+                "outer",
+            ])
+        }
+    })
+
+    it("should fall back to the regular handling without async context tracking", () => {
+        const src = path.resolve(__dirname, "../../../../src")
+        const script = [
+            `const { PlatformTools } = require(${JSON.stringify(path.join(src, "platform/PlatformTools.js"))})`,
+            `const originalLoad = PlatformTools.load`,
+            `PlatformTools.load = function (name) {`,
+            `    if (name === "async_hooks") throw new TypeError("async_hooks is not available")`,
+            `    return originalLoad.call(this, name)`,
+            `}`,
+            `const { DataSource } = require(${JSON.stringify(path.join(src, "index.js"))})`,
+            `;(async () => {`,
+            `    const dataSource = new DataSource({ type: "better-sqlite3", database: ":memory:" })`,
+            `    await dataSource.initialize()`,
+            `    await dataSource.query("CREATE TABLE entry (label TEXT PRIMARY KEY)")`,
+            `    await dataSource.transaction(async (manager) => {`,
+            `        await manager.query("INSERT INTO entry (label) VALUES ('outer')")`,
+            `        await manager.transaction(async (nested) => {`,
+            `            await nested.query("INSERT INTO entry (label) VALUES ('nested')")`,
+            `        })`,
+            `    })`,
+            `    const rows = await dataSource.query("SELECT label FROM entry ORDER BY label")`,
+            `    await dataSource.destroy()`,
+            `    if (rows.length !== 2) throw new Error("unexpected rows: " + JSON.stringify(rows))`,
+            `})().catch((error) => { console.error(error); process.exit(1) })`,
+        ].join("\n")
+
+        execFileSync(process.execPath, ["-e", script], { stdio: "pipe" })
     })
 })

@@ -32,6 +32,11 @@ import type { ObjectLiteral } from "../common/ObjectLiteral"
 import type { PickKeysByType } from "../common/PickKeysByType"
 import { buildSqlTag } from "../util/SqlTagUtils"
 import { OrmUtils } from "../util/OrmUtils"
+import {
+    getTransactionScope,
+    runInTransactionScope,
+    type TransactionScope,
+} from "../util/TransactionScope"
 
 /**
  * Entity manager supposed to work with any entity, automatically find its repository and call its methods,
@@ -149,9 +154,16 @@ export class EntityManager {
         if (this.queryRunner?.isReleased)
             throw new QueryRunnerProviderAlreadyReleasedError()
 
+        // an awaited dataSource.transaction() call inside a transaction callback
+        // is a nested transaction, not an independent one
+        const scope = getTransactionScope()
+        const isReentrantTransaction =
+            scope?.active === true && scope.dataSource === this.dataSource
+
         // a transaction started on a manager which is not bound to an active
         // transaction is an independent (top-level) transaction
-        const isIndependentTransaction = !this.queryRunner?.isTransactionActive
+        const isIndependentTransaction =
+            !isReentrantTransaction && !this.queryRunner?.isTransactionActive
 
         let queryRunner = this.queryRunner
         let releaseTransactionLock: (() => void) | undefined
@@ -166,10 +178,30 @@ export class EntityManager {
                     await this.dataSource.driver.acquireTransactionLock?.()
 
             queryRunner ??= this.dataSource.createQueryRunner()
+            const runner = queryRunner
 
-            await queryRunner.startTransaction(isolation)
-            const result = await runInTransaction(queryRunner.manager)
-            await queryRunner.commitTransaction()
+            await runner.startTransaction(isolation)
+
+            let result: T
+            if (isIndependentTransaction && releaseTransactionLock) {
+                // nested dataSource.transaction() calls inside the callback
+                // keep using savepoints instead of waiting for the lock
+                const transactionScope: TransactionScope = {
+                    dataSource: this.dataSource,
+                    active: true,
+                }
+                try {
+                    result = await runInTransactionScope(transactionScope, () =>
+                        runInTransaction(runner.manager),
+                    )
+                } finally {
+                    transactionScope.active = false
+                }
+            } else {
+                result = await runInTransaction(runner.manager)
+            }
+
+            await runner.commitTransaction()
             return result
         } catch (err) {
             try {
