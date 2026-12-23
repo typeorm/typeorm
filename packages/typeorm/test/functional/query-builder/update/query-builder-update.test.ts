@@ -183,6 +183,30 @@ describe("query builder > update", () => {
             }),
         ))
 
+    // https://github.com/typeorm/typeorm/issues/13207
+    it("should skip undefined properties inside embeds", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const repository = dataSource.getRepository(Photo)
+                const { id } = await repository.save({
+                    url: "1.jpg",
+                    counters: { likes: 2, favorites: 3, comments: 4 },
+                })
+
+                await repository.update(id, {
+                    url: undefined,
+                    counters: { likes: 5, favorites: undefined },
+                })
+
+                const photo = await repository.findOneByOrFail({ id })
+                expect(photo).to.deep.equal({
+                    id,
+                    url: "1.jpg",
+                    counters: { likes: 5, favorites: 3, comments: 4 },
+                })
+            }),
+        ))
+
     it("should perform update with limit correctly", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {

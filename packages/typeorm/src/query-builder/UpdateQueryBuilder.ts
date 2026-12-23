@@ -553,10 +553,13 @@ export class UpdateQueryBuilder<Entity extends ObjectLiteral>
                             return
                         }
 
+                        let value = column.getEntityValue(valuesSetNormalized)
+                        if (value === undefined && column.embeddedMetadata) {
+                            return
+                        }
+
                         updatedColumns.push(column)
 
-                        //
-                        let value = column.getEntityValue(valuesSetNormalized)
                         if (
                             column.referencedColumn &&
                             typeof value === "object" &&

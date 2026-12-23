@@ -178,6 +178,7 @@ await manager.insert(User, [
 ```
 
 - `update` - Updates entities by entity id, ids, given conditions, or an array of condition objects. Sets fields from supplied partial entity.
+  Properties set to `undefined` are skipped, including the ones inside embedded entities. To set a column to `NULL`, use `null`.
 
 ```typescript
 await manager.update(User, { age: 18 }, { category: "ADULT" })
