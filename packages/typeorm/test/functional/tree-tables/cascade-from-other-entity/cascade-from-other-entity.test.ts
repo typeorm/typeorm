@@ -52,6 +52,28 @@ describe("tree-tables > cascade from other entity", () => {
         ["materialized-path", MaterializedPathTask, MaterializedPathGroup],
         ["nested-set", NestedSetTask, NestedSetGroup],
     ] as const) {
+        it(`should use the ${type} parent when it is saved together with its child`, () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const taskRepository = dataSource.getTreeRepository(Task)
+                    const child = { id: 3 }
+                    const parent = { id: 2, children: [child] }
+
+                    // the group cascades to the child before its tree parent is known
+                    // and has the same id as the tree parent
+                    await dataSource
+                        .getRepository(Group)
+                        .save({ id: 2, tasks: [parent, child] })
+
+                    const descendants = await taskRepository.findDescendants(
+                        await taskRepository.findOneByOrFail({ id: 2 }),
+                    )
+                    expect(descendants.map((task) => task.id)).to.have.members([
+                        2, 3,
+                    ])
+                }),
+            ))
+
         it(`should keep the ${type} parent when relating an existing node`, () =>
             Promise.all(
                 dataSources.map(async (dataSource) => {
