@@ -8,6 +8,8 @@ import {
 } from "../../../utils/test-utils"
 import { Category } from "./entity/Category"
 import { Post } from "./entity/Post"
+import { Author } from "./entity/Author"
+import { Book } from "./entity/Book"
 
 describe("relations > orphaned row action soft-delete", () => {
     // -------------------------------------------------------------------------
@@ -74,6 +76,35 @@ describe("relations > orphaned row action soft-delete", () => {
                     await postRepository.find()
                 ).filter((p) => !p.categoryId)
                 expect(postsWithoutForeignKeys).to.have.lengthOf(0)
+            }),
+        ))
+
+    it("nullify fallback soft-deletes an orphan with a non-nullable FK and a delete date column", () =>
+        Promise.all(
+            dataSources.map(async (connection) => {
+                const authorRepository = connection.getRepository(Author)
+                const bookRepository = connection.getRepository(Book)
+
+                const authorToInsert = await authorRepository.save(
+                    new Author(),
+                )
+                authorToInsert.books = [new Book(), new Book()]
+                await authorRepository.save(authorToInsert)
+
+                const authorToUpdate =
+                    await authorRepository.findOneByOrFail({
+                        id: authorToInsert.id,
+                    })
+                authorToUpdate.books = authorToInsert.books.filter(
+                    (book) => book.id === authorToInsert.books[0].id,
+                )
+                await authorRepository.save(authorToUpdate)
+
+                // the orphaned Book must be soft-deleted, not hard-deleted
+                expect(await bookRepository.count()).to.equal(1)
+                expect(
+                    await bookRepository.count({ withDeleted: true }),
+                ).to.equal(2)
             }),
         ))
 })
