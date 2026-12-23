@@ -110,6 +110,7 @@ export class CascadesSubjectBuilder {
                 const relationEntitySubject = new Subject({
                     metadata: relationEntityMetadata,
                     parentSubject: subject,
+                    parentRelation: relation,
                     entity: relationEntity,
                     canBeInserted:
                         relation.isCascadeInsert === true &&

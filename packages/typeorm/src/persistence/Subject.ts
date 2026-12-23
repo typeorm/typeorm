@@ -50,6 +50,11 @@ export class Subject {
     parentSubject?: Subject
 
     /**
+     * Relation of the parent subject through which this subject was created.
+     */
+    parentRelation?: RelationMetadata
+
+    /**
      * Gets entity sent to the persistence (e.g. changed entity).
      * If entity is not set then this subject is created only for the entity loaded from the database,
      * or this subject is used for the junction operation (junction operations are relying only on identifier).
@@ -141,6 +146,7 @@ export class Subject {
     constructor(options: {
         metadata: EntityMetadata
         parentSubject?: Subject
+        parentRelation?: RelationMetadata
         entity?: ObjectLiteral
         canBeInserted?: boolean
         canBeUpdated?: boolean
@@ -153,6 +159,7 @@ export class Subject {
         this.metadata = options.metadata
         this.entity = options.entity
         this.parentSubject = options.parentSubject
+        this.parentRelation = options.parentRelation
         if (options.canBeInserted !== undefined)
             this.canBeInserted = options.canBeInserted
         if (options.canBeUpdated !== undefined)
@@ -174,6 +181,16 @@ export class Subject {
     // -------------------------------------------------------------------------
     // Accessors
     // -------------------------------------------------------------------------
+
+    /**
+     * Subject of the tree parent, if this subject was attached via tree children.
+     * The parent subject can also be an unrelated entity that cascades to a tree entity.
+     */
+    get treeParentSubject(): Subject | undefined {
+        return this.parentRelation?.isTreeChildren
+            ? this.parentSubject
+            : undefined
+    }
 
     /**
      * Checks if this subject must be inserted into the database.
