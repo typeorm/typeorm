@@ -52,27 +52,37 @@ describe("tree-tables > cascade from other entity", () => {
         ["materialized-path", MaterializedPathTask, MaterializedPathGroup],
         ["nested-set", NestedSetTask, NestedSetGroup],
     ] as const) {
-        it(`should use the ${type} parent when it is saved together with its child`, () =>
-            Promise.all(
-                dataSources.map(async (dataSource) => {
-                    const taskRepository = dataSource.getTreeRepository(Task)
-                    const child = { id: 3 }
-                    const parent = { id: 2, children: [child] }
+        for (const order of ["parent first", "child first"]) {
+            // the first group has the same id as the tree parent
+            for (const groupId of [1, 7]) {
+                it(`should use the ${type} parent when group ${groupId} saves it with its child, ${order}`, () =>
+                    Promise.all(
+                        dataSources.map(async (dataSource) => {
+                            const taskRepository =
+                                dataSource.getTreeRepository(Task)
+                            const child = { id: 2 }
+                            const parent = { id: 1, children: [child] }
 
-                    // the group cascades to the child before its tree parent is known
-                    // and has the same id as the tree parent
-                    await dataSource
-                        .getRepository(Group)
-                        .save({ id: 2, tasks: [parent, child] })
+                            await dataSource.getRepository(Group).save({
+                                id: groupId,
+                                tasks:
+                                    order === "parent first"
+                                        ? [parent, child]
+                                        : [child, parent],
+                            })
 
-                    const descendants = await taskRepository.findDescendants(
-                        await taskRepository.findOneByOrFail({ id: 2 }),
-                    )
-                    expect(descendants.map((task) => task.id)).to.have.members([
-                        2, 3,
-                    ])
-                }),
-            ))
+                            const root = await taskRepository.findOneByOrFail({
+                                id: 1,
+                            })
+                            const descendants =
+                                await taskRepository.findDescendants(root)
+                            expect(
+                                descendants.map((task) => task.id),
+                            ).to.have.members([1, 2])
+                        }),
+                    ))
+            }
+        }
 
         it(`should keep the ${type} parent when relating an existing node`, () =>
             Promise.all(

@@ -45,6 +45,9 @@ export class SubjectTopologicalSorter {
 
         const sortedSubjects: Subject[] = []
 
+        // tree executors read the parent's stored tree position, so parents must be inserted first
+        if (direction === "insert") this.moveTreeParentsFirst()
+
         // first if we sort for deletion all junction subjects
         // junction subjects are subjects without entity and database entity set
         if (direction === "delete") {
@@ -102,6 +105,23 @@ export class SubjectTopologicalSorter {
     // -------------------------------------------------------------------------
     // Protected Methods
     // -------------------------------------------------------------------------
+
+    /**
+     * Moves tree parents before their children, keeping the order of other subjects.
+     */
+    protected moveTreeParentsFirst() {
+        const ordered = new Set<Subject>()
+        const visited = new Set<Subject>()
+        const visit = (subject: Subject) => {
+            if (visited.has(subject)) return
+            visited.add(subject)
+            if (subject.treeParentSubject) visit(subject.treeParentSubject)
+            ordered.add(subject)
+        }
+        const subjects = new Set(this.subjects)
+        subjects.forEach(visit)
+        this.subjects = [...ordered].filter((subject) => subjects.has(subject))
+    }
 
     /**
      * Removes already sorted subjects from this.subjects list of subjects.
