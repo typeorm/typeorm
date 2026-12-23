@@ -206,7 +206,8 @@ userRepository.find({
 })
 ```
 
-- `lock` - Enables locking mechanism for query. Can be used only in `findOne` and `findOneBy` methods.
+- `lock` - Enables locking mechanism for query. Can be used in `find`, `findOne` and `findOneOrFail` methods.
+  The `optimistic` mode works only with `findOne` and `findOneOrFail`. All other modes except `dirty_read` require an active transaction.
   `lock` is an object which can be defined as:
 
 ```ts

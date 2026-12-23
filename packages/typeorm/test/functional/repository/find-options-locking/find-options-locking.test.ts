@@ -403,6 +403,25 @@ describe("repository > find options > locking", () => {
             }),
         ))
 
+    // https://github.com/typeorm/typeorm/issues/11072
+    it("should throw error if optimistic lock used with `findAndCount`, `count` or `exists` methods", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const repository = dataSource.getRepository(PostWithVersion)
+                const lock = { mode: "optimistic", version: 1 } as const
+
+                await repository
+                    .findAndCount({ lock })
+                    .should.be.rejectedWith(OptimisticLockCanNotBeUsedError)
+                await repository
+                    .count({ lock })
+                    .should.be.rejectedWith(OptimisticLockCanNotBeUsedError)
+                await repository
+                    .exists({ lock })
+                    .should.be.rejectedWith(OptimisticLockCanNotBeUsedError)
+            }),
+        ))
+
     it("should not throw error if optimistic lock used with `findOne` method", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
