@@ -381,6 +381,100 @@ describe("driver > spanner-postgres > schema", () => {
             }
         })
 
+        it("should settle on the defaults and index conditions of an entity, and detect their changes", async () => {
+            const items = (label: string, where: string) =>
+                new EntitySchema<any>({
+                    name: "Items",
+                    tableName: "pgs_items",
+                    columns: {
+                        id: { type: "bigint", primary: true },
+                        label: { type: "varchar", length: 20, default: label },
+                        code: { type: "varchar", length: 20, default: "007" },
+                        tags: {
+                            type: "varchar",
+                            array: true,
+                            default: [
+                                "a,b",
+                                "it's",
+                                "",
+                                "NULL",
+                                null,
+                                'q"\\z',
+                                "{x}",
+                                "plain",
+                            ],
+                        },
+                        flags: {
+                            type: Boolean,
+                            array: true,
+                            default: [true, false],
+                        },
+                        first: { type: "bigint", nullable: true },
+                        second: { type: "bigint", nullable: true },
+                    },
+                    indices: [
+                        {
+                            name: "IDX_pgs_items_partial",
+                            columns: ["first", "second"],
+                            where,
+                        },
+                    ],
+                })
+            const connect = (label: string, where: string) =>
+                createTestingConnections({
+                    enabledDrivers: ["spanner-postgres"],
+                    entities: [items(label, where)],
+                    schemaCreate: false,
+                    dropSchema: false,
+                })
+            const oldSources = await connect("Abc", `"first" IS NOT NULL`)
+            const newSources = await connect("abc", `"second" IS NOT NULL`)
+            try {
+                await Promise.all(
+                    oldSources.map(async (oldSource, index) => {
+                        const newSource = newSources[index]
+                        await oldSource.synchronize()
+                        expect(await schemaDiff(oldSource)).to.deep.equal([])
+
+                        await oldSource
+                            .getRepository("Items")
+                            .insert({ id: "1" })
+                        const row = await oldSource
+                            .getRepository("Items")
+                            .findOneByOrFail({ id: "1" })
+                        expect(row.tags).to.deep.equal([
+                            "a,b",
+                            "it's",
+                            "",
+                            "NULL",
+                            null,
+                            'q"\\z',
+                            "{x}",
+                            "plain",
+                        ])
+                        expect(row.flags).to.deep.equal([true, false])
+
+                        const changes = (await schemaDiff(newSource)).join("\n")
+                        expect(changes).to.match(/SET DEFAULT 'abc'/)
+                        expect(changes).to.match(
+                            /CREATE INDEX .* WHERE "second" IS NOT NULL/,
+                        )
+                        await newSource.synchronize()
+                        expect(await schemaDiff(newSource)).to.deep.equal([])
+                    }),
+                )
+            } finally {
+                await Promise.all(
+                    oldSources.map(async (dataSource) => {
+                        await using queryRunner = dataSource.createQueryRunner()
+                        await queryRunner.dropTable("pgs_items", true)
+                    }),
+                )
+                await closeTestingConnections(oldSources)
+                await closeTestingConnections(newSources)
+            }
+        })
+
         it("should apply defaults and constraints of the created schema", () =>
             forEachDataSource(async (dataSource) => {
                 await dataSource.synchronize(true)
@@ -439,7 +533,7 @@ describe("driver > spanner-postgres > schema", () => {
         it("should send a migration of tables, indexes and foreign keys as one schema update", () =>
             forEachDataSource(async (dataSource) => {
                 const spy = spyOnSchemaUpdates(dataSource)
-                const queryRunner = dataSource.createQueryRunner()
+                await using queryRunner = dataSource.createQueryRunner()
                 try {
                     for (const name of ["a", "b", "c"]) {
                         await queryRunner.createTable(
@@ -515,7 +609,7 @@ describe("driver > spanner-postgres > schema", () => {
                     // 3 tables + 6 indexes + 3 foreign keys
                     expect(spy.statements[0]).to.have.length(12)
 
-                    const verifier = dataSource.createQueryRunner()
+                    await using verifier = dataSource.createQueryRunner()
                     const tables = await verifier.getTables([
                         "pgs_batch_a",
                         "pgs_batch_b",
@@ -528,7 +622,6 @@ describe("driver > spanner-postgres > schema", () => {
                     expect(
                         tables.reduce((n, t) => n + t.foreignKeys.length, 0),
                     ).to.equal(3)
-                    await verifier.release()
                 } finally {
                     spy.restore()
                 }
@@ -682,6 +775,50 @@ describe("driver > spanner-postgres > schema", () => {
                 }
             }))
 
+        it("should wait for the schema update another query runner is running", () =>
+            forEachDataSource(async (dataSource) => {
+                const database = (dataSource.driver as SpannerPostgresDriver)
+                    .instanceDatabase
+                const updateSchema = database.updateSchema.bind(database)
+                let resume = () => {}
+                const paused = new Promise<void>((resolve) => {
+                    resume = resolve
+                })
+                const stub = sinon
+                    .stub(database, "updateSchema")
+                    .callsFake(async (statements: string[]) => {
+                        await paused
+                        return updateSchema(statements)
+                    })
+                const run = sinon.spy(database, "run")
+                await using queryRunner = dataSource.createQueryRunner()
+                try {
+                    await queryRunner.query(
+                        `CREATE TABLE "rw_running" ("id" bigint NOT NULL, PRIMARY KEY ("id"))`,
+                    )
+                    const flushed = (
+                        queryRunner as SpannerPostgresQueryRunner
+                    ).flushDdl()
+
+                    // the table does not exist yet, so the read is not sent
+                    const read = dataSource.query(
+                        `SELECT COUNT(*) AS n FROM "rw_running"`,
+                    )
+                    await new Promise((resolve) => {
+                        setTimeout(resolve, 200)
+                    })
+                    expect(run.called).to.equal(false)
+
+                    resume()
+                    expect(await read).to.deep.equal([{ n: 0 }])
+                    await flushed
+                } finally {
+                    resume()
+                    run.restore()
+                    stub.restore()
+                }
+            }))
+
         it("should keep the DDL another query runner queued in a transaction", () =>
             forEachDataSource(async (dataSource) => {
                 const spy = spyOnSchemaUpdates(dataSource)
@@ -829,8 +966,21 @@ describe("driver > spanner-postgres > schema", () => {
                         true,
                     )
 
+                    await queryRunner.createTable(
+                        new Table({
+                            name: "rw_cleared",
+                            columns: [
+                                { name: "id", type: "bigint", isPrimary: true },
+                            ],
+                        }),
+                    )
+
                     await queryRunner.clearDatabase()
 
+                    // the query runner does not remember the tables dropped
+                    await expect(
+                        queryRunner.dropTable("rw_cleared"),
+                    ).to.be.rejectedWith(TypeORMError, /does not exist/)
                     expect(await queryRunner.hasTable("pgs_account")).to.be
                         .false
                     expect(await queryRunner.hasTable("pgs_other.rw_kept")).to
@@ -1070,6 +1220,26 @@ describe("driver > spanner-postgres > schema", () => {
                 expect(same("0.1", "0.10000000000000001")).to.be.false
             }))
 
+        it("should compare the strings of a default exactly", () =>
+            forEachDataSource(async (dataSource) => {
+                const driver = dataSource.driver as SpannerPostgresDriver
+
+                expect(driver.compareDefaultValues("'A'", "'a'")).to.be.false
+                expect(driver.compareDefaultValues("'007'", "'7'")).to.be.false
+                expect(driver.compareDefaultValues("'1.0'", "'1'")).to.be.false
+                expect(driver.compareDefaultValues("LOWER('A')", "lower('A')"))
+                    .to.be.true
+                expect(driver.compareDefaultValues("LOWER('A')", "lower('a')"))
+                    .to.be.false
+                expect(
+                    driver.compareDefaultValues(
+                        `'{"a":1}'`,
+                        `'{"a": 1}'`,
+                        "jsonb",
+                    ),
+                ).to.be.true
+            }))
+
         it("should reject changes of a column Spanner cannot make", () =>
             forEachDataSource(async (dataSource) => {
                 const queryRunner = dataSource.createQueryRunner()
@@ -1249,10 +1419,9 @@ describe("driver > spanner-postgres > schema", () => {
         it("should store the cache in a table with a name Spanner accepts", () =>
             Promise.all(
                 dataSources.map(async (dataSource) => {
-                    const queryRunner = dataSource.createQueryRunner()
+                    await using queryRunner = dataSource.createQueryRunner()
                     expect(await queryRunner.hasTable("query_result_cache")).to
                         .be.true
-                    await queryRunner.release()
 
                     const repository = dataSource.getRepository("Account")
                     await repository.save(repository.create({ name: "c" }))

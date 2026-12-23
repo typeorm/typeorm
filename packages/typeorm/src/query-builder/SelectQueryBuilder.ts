@@ -3172,12 +3172,21 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                 return `COUNT(DISTINCT(${columns[0]}))`
             }
 
-            const stringType =
-                this.dataSource.driver.options.type === "spanner"
-                    ? "STRING"
-                    : "TEXT"
+            if (this.dataSource.driver.options.type === "spanner-postgres") {
+                // each value goes after its length, so different values never
+                // make the same text; a null would make the whole text null
+                const valuesExpression = columns
+                    .map((column) => `CAST(${column} AS TEXT)`)
+                    .map(
+                        (text) =>
+                            `COALESCE(CONCAT(CAST(LENGTH(${text}) AS TEXT), ':', ${text}), '-')`,
+                    )
+                    .join(", ")
+                return `COUNT(DISTINCT(CONCAT(${valuesExpression})))`
+            }
+
             const columnsExpression = columns
-                .map((column) => `CAST(${column} AS ${stringType})`)
+                .map((column) => `CAST(${column} AS STRING)`)
                 .join(", '|;|', ")
             return `COUNT(DISTINCT(CONCAT(${columnsExpression})))`
         }

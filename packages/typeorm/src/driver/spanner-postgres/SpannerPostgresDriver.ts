@@ -54,6 +54,12 @@ export class SpannerPostgresDriver extends SpannerDriver {
     readonly queryRunnersWithDdl = new Set<SpannerPostgresQueryRunner>()
 
     /**
+     * Schema updates sent to Spanner and not completed yet. A statement of any
+     * query runner waits for them.
+     */
+    readonly runningSchemaUpdates = new Set<Promise<void>>()
+
+    /**
      * Cloud Spanner client library, cached.
      */
     private library?: any
@@ -167,11 +173,14 @@ export class SpannerPostgresDriver extends SpannerDriver {
 
     /**
      * Maximum number of query parameters Spanner accepts in a single statement.
-     * An INSERT with more parameters is split into several statements.
+     * An INSERT with more parameters is split into several statements. The
+     * emulator has a lower limit than Spanner.
      *
      * @see https://cloud.google.com/spanner/quotas
      */
-    readonly maxQueryParameters: number = 950
+    get maxQueryParameters(): number {
+        return process.env.SPANNER_EMULATOR_HOST ? 950 : 10000
+    }
 
     /**
      * Indicates if `bigint` columns are hydrated as numbers instead of strings.
@@ -336,19 +345,16 @@ export class SpannerPostgresDriver extends SpannerDriver {
      * Spanner types a string parameter as `text` and, unlike PostgreSQL, does
      * not infer the type of the column it is compared with.
      *
+     * An operator is copied, as the caller can use the same one in many queries.
+     *
      * @param column
      * @param value
      */
     parametrizeValues(column: ColumnMetadata, value: any): any {
         if (value instanceof FindOperator) {
-            if (value.type !== "raw") {
-                value.transformValue({
-                    to: (v) => this.parametrizeValues(column, v),
-                    from: (v) => v,
-                })
-            }
-
-            return value
+            return value.type === "raw"
+                ? value
+                : value.mapValue((v) => this.parametrizeValues(column, v))
         }
 
         return this.prepareParameterValue(value, column, false)
@@ -437,6 +443,84 @@ export class SpannerPostgresDriver extends SpannerDriver {
         merged.affected = affected
 
         return merged
+    }
+
+    /**
+     * Gives each inserted entity the row an INSERT returned for it, or
+     * undefined if the row was ignored: `ON CONFLICT DO NOTHING` returns the
+     * inserted rows only, so their positions are not the ones of the entities.
+     *
+     * The rows are matched by primary key. The entities without one get the
+     * rows left, in order: the database generated their key, so they cannot
+     * conflict.
+     *
+     * @param metadata
+     * @param entities
+     * @param rows Rows returned, with the primary key columns
+     */
+    matchReturnedRows(
+        metadata: EntityMetadata,
+        entities: ObjectLiteral[],
+        rows: ObjectLiteral[],
+    ): (ObjectLiteral | undefined)[] {
+        if (rows.length === entities.length) return rows
+
+        const toKey = (values: any[]): string =>
+            JSON.stringify(
+                values.map((value) => {
+                    if (value instanceof Date) return value.getTime()
+                    if (isUint8Array(value))
+                        return Buffer.from(value).toString("base64")
+                    return String(value)
+                }),
+            )
+        const rowsByKey = new Map(
+            rows.map((row) => [
+                toKey(
+                    metadata.primaryColumns.map(
+                        (column) => row[column.databaseName],
+                    ),
+                ),
+                row,
+            ]),
+        )
+
+        const isKeyKnown = entities.map((entity) =>
+            metadata.primaryColumns.every((column) => {
+                const value = column.getEntityValue(entity)
+                return (
+                    value !== undefined &&
+                    value !== null &&
+                    typeof value !== "function"
+                )
+            }),
+        )
+        const matched = entities.map((entity, index) => {
+            if (!isKeyKnown[index]) return undefined
+
+            const key = toKey(
+                metadata.primaryColumns.map((column) =>
+                    this.normalizeRawValue(
+                        this.preparePersistentValue(
+                            column.getEntityValue(entity),
+                            column,
+                        ),
+                    ),
+                ),
+            )
+            const row = rowsByKey.get(key)
+            rowsByKey.delete(key)
+            return row
+        })
+
+        const rowsLeft = [...rowsByKey.values()]
+        // with another number of rows there is no way to tell which is which
+        if (rowsLeft.length !== isKeyKnown.filter((known) => !known).length)
+            return matched
+
+        return matched.map((row, index) =>
+            isKeyKnown[index] ? row : rowsLeft.shift(),
+        )
     }
 
     /**
@@ -579,7 +663,10 @@ export class SpannerPostgresDriver extends SpannerDriver {
         if (defaultValue === undefined || defaultValue === null) {
             return undefined
         } else if (columnMetadata.isArray && Array.isArray(defaultValue)) {
-            return `'{${defaultValue.map((value) => String(value)).join(",")}}'`
+            const items = defaultValue.map((value) =>
+                this.toArrayLiteralItem(value, columnMetadata.type),
+            )
+            return `'{${items.join(",").replaceAll("'", "''")}}'`
         } else if (typeof defaultValue === "function") {
             return defaultValue()
         } else if (
@@ -669,9 +756,38 @@ export class SpannerPostgresDriver extends SpannerDriver {
                         ? this.uuidGenerationExpression
                         : this.normalizeDefault(columnMetadata),
                     this.getDefaultExpression(tableColumn),
+                    columnMetadata.type,
                 )
             )
         })
+    }
+
+    /**
+     * Gets the columns that must not be null for a row to be in an index,
+     * sorted by name: the ones of its `where`, or all of them if the index is
+     * null filtered.
+     *
+     * @param index
+     * @param index.where
+     * @param index.isNullFiltered
+     * @param columnNames
+     */
+    getIndexFilterColumns(
+        index: { where?: string; isNullFiltered?: boolean },
+        columnNames: string[],
+    ): string[] {
+        if (!index.where)
+            return index.isNullFiltered ? [...columnNames].sort() : []
+
+        const conditions = index.where.matchAll(
+            /(?:"((?:[^"]|"")+)"|([^"\s()]+))\s+IS\s+NOT\s+NULL/gi,
+        )
+        const filtered = [...conditions].map(([, quoted, unquoted]) =>
+            quoted === undefined
+                ? unquoted.toLowerCase()
+                : quoted.replaceAll('""', '"'),
+        )
+        return [...new Set(filtered)].sort()
     }
 
     /**
@@ -708,6 +824,9 @@ export class SpannerPostgresDriver extends SpannerDriver {
      * a type for every null parameter, and the one of the column it is compared
      * with or assigned to is unknown here.
      *
+     * The type of a cast (`::text`) is not a parameter, nor is anything inside
+     * a string, a quoted identifier or a comment.
+     *
      * @param sql
      * @param parameters
      */
@@ -721,9 +840,9 @@ export class SpannerPostgresDriver extends SpannerDriver {
 
         const parameterIndexMap = new Map<string, number>()
         sql = sql.replaceAll(
-            /:(\.\.\.)?([A-Za-z0-9_.]+)/g,
-            (full, isArray: string, key: string): string => {
-                if (!Object.hasOwn(parameters, key)) {
+            /'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|\/\*[\s\S]*?\*\/|::|:(\.\.\.)?([A-Za-z0-9_.]+)/g,
+            (full, isArray?: string, key?: string): string => {
+                if (key === undefined || !Object.hasOwn(parameters, key)) {
                     return full
                 }
 
@@ -788,6 +907,28 @@ export class SpannerPostgresDriver extends SpannerDriver {
     }
 
     /**
+     * Writes a value as an item of an array literal (`{1,"a b",NULL}`), the
+     * way Spanner reports it: quoted only when it is needed.
+     *
+     * @param value
+     * @param type Type of the column
+     */
+    protected toArrayLiteralItem(value: any, type: ColumnType): string {
+        if (value === null || value === undefined) return "NULL"
+        if (typeof value === "boolean" && type !== "jsonb")
+            return value ? "t" : "f"
+
+        let text: string
+        if (type === "jsonb") text = JSON.stringify(value)
+        else if (value instanceof Date) text = value.toISOString()
+        else text = String(value)
+
+        return text === "" || /[\s{}",\\]/.test(text) || /^null$/i.test(text)
+            ? `"${text.replaceAll(/["\\]/g, String.raw`\$&`)}"`
+            : text
+    }
+
+    /**
      * Normalizes a numeric literal to compare it exactly, with no conversion
      * to a JavaScript number, which loses the digits of a `bigint` beyond
      * `Number.MAX_SAFE_INTEGER`: it drops the leading zeros of the integer
@@ -808,15 +949,17 @@ export class SpannerPostgresDriver extends SpannerDriver {
 
     /**
      * Checks if "DEFAULT" values in the column metadata and in the database are equal.
-     * Numbers are compared by value, JSON by content and SQL expressions
-     * ignoring case.
+     * Numbers are compared by value, `jsonb` by content and SQL expressions
+     * ignoring case, except for the strings in them.
      *
      * @param columnMetadataValue
      * @param databaseValue
+     * @param type Type of the column
      */
     compareDefaultValues(
         columnMetadataValue: string | undefined,
         databaseValue: string | undefined,
+        type?: ColumnType,
     ): boolean {
         if (columnMetadataValue === databaseValue) return true
         if (
@@ -827,20 +970,29 @@ export class SpannerPostgresDriver extends SpannerDriver {
 
         const a = columnMetadataValue.trim()
         const b = databaseValue.trim()
-        if (a.toLowerCase() === b.toLowerCase()) return true
+        const foldCase = (value: string) =>
+            value.replaceAll(/'(?:[^']|'')*'|"(?:[^"]|"")*"|[^'"]+/g, (part) =>
+                /^['"]/.test(part) ? part : part.toLowerCase(),
+            )
+        if (foldCase(a) === foldCase(b)) return true
 
+        const isQuoted = (value: string) => /^'.*'$/s.test(value)
         const unquote = (value: string) =>
-            /^'.*'$/s.test(value)
-                ? value.slice(1, -1).replaceAll("''", "'")
-                : value
+            isQuoted(value) ? value.slice(1, -1).replaceAll("''", "'") : value
         const isNumber = (value: string) => /^-?\d+(\.\d+)?$/.test(value)
-        if (isNumber(unquote(a)) && isNumber(unquote(b)))
+        // Spanner reports the default of a numeric column unquoted, so two
+        // quoted numbers are texts, where '01' is not '1'
+        if (
+            !(isQuoted(a) && isQuoted(b)) &&
+            isNumber(unquote(a)) &&
+            isNumber(unquote(b))
+        )
             return (
                 this.normalizeNumericLiteral(unquote(a)) ===
                 this.normalizeNumericLiteral(unquote(b))
             )
 
-        if (a.startsWith("'") && b.startsWith("'")) {
+        if (type === "jsonb" && isQuoted(a) && isQuoted(b)) {
             try {
                 return (
                     JSON.stringify(JSON.parse(unquote(a))) ===

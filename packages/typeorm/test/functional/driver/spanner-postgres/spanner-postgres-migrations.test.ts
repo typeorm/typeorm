@@ -1,6 +1,7 @@
 import "reflect-metadata"
 import { expect } from "chai"
 import type { DataSource } from "../../../../src/data-source/DataSource"
+import { MigrationExecutor } from "../../../../src/migration/MigrationExecutor"
 import type { MigrationInterface } from "../../../../src/migration/MigrationInterface"
 import type { QueryRunner } from "../../../../src/query-runner/QueryRunner"
 import { Table } from "../../../../src/schema-builder/table/Table"
@@ -272,6 +273,21 @@ describe("driver > spanner-postgres > failed migrations", () => {
                 } finally {
                     await queryRunner.release()
                 }
+            }),
+        ))
+
+    it("should not send the DDL queued by a failed migration run on its own", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const executor = new MigrationExecutor(dataSource)
+                const [migration] = await executor.getPendingMigrations()
+                await expect(
+                    executor.executeMigration(migration),
+                ).to.be.rejectedWith("migration failed")
+
+                await using queryRunner = dataSource.createQueryRunner()
+                expect(await queryRunner.hasTable("pgm_failed")).to.equal(false)
+                expect(await executor.getExecutedMigrations()).to.deep.equal([])
             }),
         ))
 })

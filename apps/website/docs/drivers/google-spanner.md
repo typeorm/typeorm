@@ -129,6 +129,8 @@ The driver queues DDL statements and sends them to Spanner together, in one sche
 - a migration ends, or the query runner is released;
 - `queryRunner.flushDdl()` is called.
 
+A statement also waits for the schema updates that other query runners of the data source are running.
+
 A rollback discards the statements queued in the transaction and not sent yet. Spanner DDL is not transactional, so statements that were already sent are not undone, including the ones a statement of the same transaction sent: a migration run in a transaction that mixes DDL and DML keeps the DDL sent before a failure. For the same reason, the statements a query runner queues in a transaction are only sent by that query runner: in a migration run in a transaction, call `queryRunner.flushDdl()` before using the schema changes through another query runner, such as a repository of the data source. A DDL error is thrown by the call that sends the queue, which can be later than the call that queued the statement, or a statement of another query runner. Call `flushDdl()` to get the errors at a given point.
 
 ### Schema Limits
@@ -139,7 +141,7 @@ A rollback discards the statements queued in the transaction and not sent yet. S
 - The primary key of an existing table cannot be added, removed or changed, and every table needs a primary key.
 - `synchronize()` does not detect an identity added to or removed from an existing column (`@PrimaryGeneratedColumn()` or `generated: "increment"`), because Spanner does not report identity columns in `information_schema`. Recreate the column instead.
 - Index conditions (`where`) can only be `"<column>" IS NOT NULL`, joined with `AND`.
-- Unique indexes are always null filtered: Spanner skips the rows with a null in an indexed column, so several rows can have the same values with a null.
+- Unique indexes are always null filtered: Spanner skips the rows with a null in an indexed column, so several rows can have the same values with a null. `synchronize()` does not detect a change of the `where` of a unique index, because Spanner does not report it.
 - `dropSchema` and `schema:drop` drop the tables of the entity schemas and the configured `schema` only. The tables of other schemas of the database are kept.
 - Foreign key names are unique in the whole database, not in each schema: two tables in different schemas cannot have foreign keys with the same name.
 - Views are not supported.
@@ -167,7 +169,7 @@ Spanner accepts `ON CONFLICT` only on the primary key:
 
 Run migrations with `migrationsTransactionMode: "none"`. With `"all"` the Spanner emulator rejects schema changes that run inside a read-write transaction with writes, when there are two or more migrations.
 
-`undoLastMigration()` uses `"all"` by default and ignores `migrationsTransactionMode`, so pass `{ transaction: "none" }`. Migrations are ordered by `timestamp`, because the generated ids are not sequential.
+`undoLastMigration()` uses `"all"` by default and ignores `migrationsTransactionMode`, so pass `{ transaction: "none" }`. Migrations are ordered by `timestamp`, because the generated ids are not sequential: `undoLastMigration()` reverts the one with the latest timestamp, even if an older one was run after it.
 
 ```typescript
 const dataSource = new DataSource({
@@ -184,4 +186,4 @@ await dataSource.undoLastMigration({ transaction: "none" })
 
 ### Parameters and Large Inserts
 
-A statement accepts at most 950 parameters. A multi-row `insert()` that exceeds the limit is split into several statements, which run in one transaction. The driver does not split `IN (...)` lists, so keep them below 950 values.
+A statement accepts at most 10,000 parameters, or 950 with the emulator (when `SPANNER_EMULATOR_HOST` is set). A multi-row `insert()` that exceeds the limit is split into several statements, which run in one transaction. The driver does not split `IN (...)` lists, so keep them below the limit.

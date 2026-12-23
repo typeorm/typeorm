@@ -16,6 +16,7 @@ import { TableExclusion } from "./table/TableExclusion"
 import { View } from "./view/View"
 import { ViewUtils } from "./util/ViewUtils"
 import { DriverUtils } from "../driver/DriverUtils"
+import type { SpannerPostgresDriver } from "../driver/spanner-postgres/SpannerPostgresDriver"
 import type { SpannerPostgresQueryRunner } from "../driver/spanner-postgres/SpannerPostgresQueryRunner"
 import type { PostgresQueryRunner } from "../driver/postgres/PostgresQueryRunner"
 import { TypeORMError } from "../error"
@@ -398,16 +399,23 @@ export class RdbmsSchemaBuilder implements SchemaBuilder {
 
             if (indexMetadata.isSpatial !== tableIndex.isSpatial) return true
 
-            // a `where` already says which rows the index has, so the null
-            // filter is only compared when the entity does not set one; a
-            // unique index is always null filtered by Spanner
+            // a unique index is always null filtered by Spanner, which does not
+            // report the `where` it was created with
             if (
                 this.dataSource.options.type === "spanner-postgres" &&
-                !indexMetadata.where &&
-                !indexMetadata.isUnique &&
-                indexMetadata.isNullFiltered !== tableIndex.isNullFiltered
-            )
-                return true
+                !indexMetadata.isUnique
+            ) {
+                const driver = this.dataSource.driver as SpannerPostgresDriver
+                const expected = driver.getIndexFilterColumns(
+                    indexMetadata,
+                    indexMetadata.columns.map((column) => column.databaseName),
+                )
+                const current = driver.getIndexFilterColumns(
+                    tableIndex,
+                    tableIndex.columnNames,
+                )
+                if (expected.join("\0") !== current.join("\0")) return true
+            }
 
             if (
                 !!this.dataSource.driver.supportedIndexTypes &&

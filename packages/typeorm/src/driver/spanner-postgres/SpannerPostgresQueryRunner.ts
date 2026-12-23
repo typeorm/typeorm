@@ -294,12 +294,17 @@ export class SpannerPostgresQueryRunner extends SpannerQueryRunner {
      * of the data source, so a statement sees the schema changes queued
      * before it. The DDL another query runner queued in a transaction stays
      * queued, as a rollback of the transaction discards it.
+     *
+     * It also waits for the schema updates other query runners are running. If
+     * one fails, the call that sent it reports the error, not this one.
      */
     protected async flushAllDdl(): Promise<void> {
         for (const queryRunner of [...this.driver.queryRunnersWithDdl]) {
             if (queryRunner !== this && !queryRunner.isTransactionActive)
                 await queryRunner.flushDdl()
         }
+        if (this.driver.runningSchemaUpdates.size > 0)
+            await Promise.allSettled(this.driver.runningSchemaUpdates)
         await this.flushDdl()
     }
 
@@ -781,6 +786,7 @@ export class SpannerPostgresQueryRunner extends SpannerQueryRunner {
         const isDefaultChanged = !this.driver.compareDefaultValues(
             this.driver.getDefaultExpression(oldColumn),
             this.driver.getDefaultExpression(newColumn),
+            newColumn.type as ColumnType,
         )
 
         if (
@@ -1078,6 +1084,8 @@ export class SpannerPostgresQueryRunner extends SpannerQueryRunner {
             )
         }
 
+        // the tables remembered are dropped
+        this.loadedTables = []
         await this.flushDdl()
     }
 
@@ -1281,23 +1289,27 @@ export class SpannerPostgresQueryRunner extends SpannerQueryRunner {
      * @param statements
      */
     protected async updateSchema(statements: string[]): Promise<void> {
-        // the statements are reported to the subscribers when they are sent
+        // the statements are reported to the subscribers when they are sent;
+        // with no subscriber to wait for, the update is sent right away, so
+        // the statements of other query runners already see it running
+        const hasSubscriber = this.dataSource.subscribers.some(
+            (subscriber) => subscriber.beforeQuery,
+        )
         for (const statement of statements) {
             this.driver.dataSource.logger.logQuery(statement, undefined, this)
-            await this.broadcaster.broadcast(
+            const reported = this.broadcaster.broadcast(
                 "BeforeQuery",
                 statement,
                 undefined,
             )
+            if (hasSubscriber) await reported
         }
 
         const query = statements.join(";\n")
         const broadcasterResult = new BroadcasterResult()
         try {
             const queryStartTime = DateUtils.performanceNow()
-            const [operation] =
-                await this.driver.instanceDatabase.updateSchema(statements)
-            await operation.promise()
+            await this.runSchemaUpdate(statements)
 
             // log slow queries if maxQueryExecution time is set
             const maxQueryExecutionTime =
@@ -1346,6 +1358,29 @@ export class SpannerPostgresQueryRunner extends SpannerQueryRunner {
             throw new QueryFailedError(query, undefined, err)
         } finally {
             await broadcasterResult.wait()
+        }
+    }
+
+    /**
+     * Calls the Admin API to update the schema, and waits for it to complete.
+     * The other query runners see the update while it runs. That does not
+     * include the subscribers, which could wait for a query of their own.
+     *
+     * @param statements
+     */
+    protected async runSchemaUpdate(statements: string[]): Promise<void> {
+        const send = async () => {
+            const [operation] =
+                await this.driver.instanceDatabase.updateSchema(statements)
+            await operation.promise()
+        }
+
+        const update = send()
+        this.driver.runningSchemaUpdates.add(update)
+        try {
+            await update
+        } finally {
+            this.driver.runningSchemaUpdates.delete(update)
         }
     }
 
@@ -1542,6 +1577,8 @@ export class SpannerPostgresQueryRunner extends SpannerQueryRunner {
             `AND (${condition('"i"."table_schema"', '"i"."table_name"')}) ` +
             `ORDER BY "ic"."ordinal_position"`
 
+        // Spanner reports a check for each NOT NULL column, with a prefix it
+        // does not accept in the name of any other check
         const checksSql =
             `SELECT "tc"."table_schema", "tc"."table_name", "cc"."constraint_name", "cc"."check_clause", "ccu"."column_name" ` +
             `FROM "information_schema"."table_constraints" "tc" ` +
@@ -1549,7 +1586,7 @@ export class SpannerPostgresQueryRunner extends SpannerQueryRunner {
             `AND "cc"."constraint_name" = "tc"."constraint_name" ` +
             `LEFT JOIN "information_schema"."constraint_column_usage" "ccu" ON "ccu"."constraint_schema" = "tc"."constraint_schema" ` +
             `AND "ccu"."constraint_name" = "tc"."constraint_name" ` +
-            `WHERE "tc"."constraint_type" = 'CHECK' AND "tc"."constraint_name" NOT LIKE 'CK_IS_NOT_NULL%' ` +
+            `WHERE "tc"."constraint_type" = 'CHECK' AND NOT STARTS_WITH("tc"."constraint_name", 'CK_IS_NOT_NULL_') ` +
             `AND (${condition('"tc"."table_schema"', '"tc"."table_name"')})`
 
         const foreignKeysSql =
@@ -1721,26 +1758,25 @@ export class SpannerPostgresQueryRunner extends SpannerQueryRunner {
                 // a PostgreSQL database: the `WHERE` of the index is in
                 // `filter`, as `<column> IS NOT NULL` conditions joined with
                 // AND, sorted by column name, with the names unquoted. A
-                // unique index always has one, as its nulls are distinct
-                const notNullConditions = (names: string[]) =>
-                    names.map((name) => `${name} IS NOT NULL`).join(" AND ")
-                const isNullFiltered = [
-                    [...columnNames].sort(),
-                    columnNames,
-                ].some(
-                    (names) =>
-                        dbIndex["filter"] === notNullConditions(names) ||
-                        dbIndex["filter"] ===
-                            notNullConditions(
-                                names.map((name) => this.driver.escape(name)),
-                            ),
-                )
+                // unique index always has one with all its columns, as its nulls
+                // are distinct
+                const filteredColumns =
+                    this.parseIndexFilter(
+                        dbIndex["filter"] ?? "",
+                        columnNames,
+                    ) ?? []
+                const isNullFiltered =
+                    filteredColumns.length === columnNames.length
 
                 return new TableIndex({
                     name: dbIndex["index_name"],
                     columnNames,
                     isUnique: dbIndex["is_unique"] === "YES",
                     isNullFiltered,
+                    where:
+                        filteredColumns.length > 0 && !isNullFiltered
+                            ? this.buildNotNullConditions(filteredColumns)
+                            : undefined,
                 })
             })
 
@@ -1802,6 +1838,52 @@ export class SpannerPostgresQueryRunner extends SpannerQueryRunner {
 
             return table
         })
+    }
+
+    /**
+     * Gets the columns of an index in the filter Spanner reports for it, or
+     * undefined if the filter is not made of `<column> IS NOT NULL` conditions.
+     * The names in the filter are not quoted and can have any text, so they
+     * are searched among the columns of the index.
+     *
+     * @param filter
+     * @param columnNames
+     */
+    protected parseIndexFilter(
+        filter: string,
+        columnNames: string[],
+    ): string[] | undefined {
+        if (filter === "") return []
+
+        for (const columnName of columnNames) {
+            for (const name of [columnName, this.driver.escape(columnName)]) {
+                const condition = `${name} IS NOT NULL`
+                if (filter === condition) return [columnName]
+                if (!filter.startsWith(`${condition} AND `)) continue
+
+                const others = this.parseIndexFilter(
+                    filter.slice(`${condition} AND `.length),
+                    columnNames.filter((other) => other !== columnName),
+                )
+                if (others?.length) return [columnName, ...others]
+            }
+        }
+
+        return undefined
+    }
+
+    /**
+     * Builds the `WHERE` of an index of the rows with a value in all the given
+     * columns.
+     *
+     * @param columnNames
+     */
+    protected buildNotNullConditions(columnNames: string[]): string {
+        return columnNames
+            .map(
+                (columnName) => `${this.driver.escape(columnName)} IS NOT NULL`,
+            )
+            .join(" AND ")
     }
 
     /**
@@ -1949,12 +2031,7 @@ export class SpannerPostgresQueryRunner extends SpannerQueryRunner {
         const where =
             index.where ||
             (index.isNullFiltered
-                ? index.columnNames
-                      .map(
-                          (columnName) =>
-                              `${this.driver.escape(columnName)} IS NOT NULL`,
-                      )
-                      .join(" AND ")
+                ? this.buildNotNullConditions(index.columnNames)
                 : "")
 
         return new Query(
@@ -2277,14 +2354,15 @@ export class SpannerPostgresQueryRunner extends SpannerQueryRunner {
 
         if (
             isQuoted &&
-            [
-                "jsonb",
-                "bytea",
-                "bigint",
-                "numeric",
-                "double precision",
-                "real",
-            ].includes(type)
+            (column.isArray ||
+                [
+                    "jsonb",
+                    "bytea",
+                    "bigint",
+                    "numeric",
+                    "double precision",
+                    "real",
+                ].includes(type))
         ) {
             return `${value}::${cast}`
         }

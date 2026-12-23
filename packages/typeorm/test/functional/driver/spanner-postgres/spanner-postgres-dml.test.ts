@@ -8,8 +8,12 @@ import type { EntitySubscriberInterface } from "../../../../src/subscriber/Entit
 import type { InsertEvent } from "../../../../src/subscriber/event/InsertEvent"
 import type { Logger } from "../../../../src/logger/Logger"
 import { EntitySchema } from "../../../../src/entity-schema/EntitySchema"
+import { And } from "../../../../src/find-options/operator/And"
+import { Equal } from "../../../../src/find-options/operator/Equal"
 import { In } from "../../../../src/find-options/operator/In"
 import { IsNull } from "../../../../src/find-options/operator/IsNull"
+import { LessThan } from "../../../../src/find-options/operator/LessThan"
+import { MoreThan } from "../../../../src/find-options/operator/MoreThan"
 import { QueryFailedError } from "../../../../src/error/QueryFailedError"
 import { TypeORMError } from "../../../../src/error/TypeORMError"
 import {
@@ -86,6 +90,37 @@ const Stamped = new EntitySchema<any>({
     },
 })
 
+const Tracked = new EntitySchema<any>({
+    name: "Tracked",
+    tableName: "pgd_tracked",
+    columns: {
+        id: { type: "varchar", length: 36, primary: true, generated: "uuid" },
+        name: { type: "varchar", length: 20 },
+        level: { type: "varchar", length: 10, default: "basic" },
+        settings: { type: "simple-json", nullable: true },
+        price: { type: "numeric", nullable: true },
+        version: { type: Number, version: true },
+        deletedAt: { type: "timestamptz", deleteDate: true, nullable: true },
+    },
+})
+
+const Composite = new EntitySchema<any>({
+    name: "Composite",
+    tableName: "pgd_composite",
+    columns: {
+        a: { type: "varchar", length: 20, primary: true },
+        b: { type: "varchar", length: 20, primary: true },
+        note: { type: "varchar", length: 20, nullable: true },
+    },
+    relations: {
+        self: {
+            type: "many-to-one",
+            target: "Composite",
+            nullable: true,
+        },
+    },
+})
+
 /**
  * Adds a value to the rows of a "Stamped" insert, so they have more
  * parameters than they had when the insert was built.
@@ -114,7 +149,7 @@ describe("driver > spanner-postgres > dml", () => {
     before(async () => {
         dataSources = await createTestingConnections({
             enabledDrivers: ["spanner-postgres"],
-            entities: [Types, Arrays, Pair, Bulk, Stamped],
+            entities: [Types, Arrays, Pair, Bulk, Stamped, Tracked, Composite],
             subscribers: [StampSubscriber],
             schemaCreate: true,
             dropSchema: true,
@@ -586,6 +621,19 @@ describe("driver > spanner-postgres > dml", () => {
                     .be.true
             }))
 
+        it("should only use the parameter limit of the emulator with the emulator", () =>
+            forEachDataSource(async (dataSource) => {
+                const { driver } = dataSource
+                const host = process.env.SPANNER_EMULATOR_HOST
+                try {
+                    expect(driver.maxQueryParameters).to.equal(950)
+                    delete process.env.SPANNER_EMULATOR_HOST
+                    expect(driver.maxQueryParameters).to.equal(10000)
+                } finally {
+                    process.env.SPANNER_EMULATOR_HOST = host
+                }
+            }))
+
         it("should map identifiers and generated maps of a query builder insert", () =>
             forEachDataSource(async (dataSource) => {
                 const result = await dataSource
@@ -710,6 +758,70 @@ describe("driver > spanner-postgres > dml", () => {
                 expect(
                     statements.some(({ query }) =>
                         /ON CONFLICT .* DO NOTHING/.test(query),
+                    ),
+                ).to.be.true
+            }))
+
+        it("should give each entity its own row when others are ignored", () =>
+            forEachDataSource(async (dataSource) => {
+                const repository = dataSource.getRepository("Tracked")
+                await repository.insert({ id: "taken", name: "first" })
+
+                const values = [
+                    { id: "new-1", name: "a", level: "one" },
+                    { id: "taken", name: "b", level: "two" },
+                    { name: "c", level: "three" },
+                    { id: "new-2", name: "d", level: "four" },
+                ] as any[]
+                const result = await repository
+                    .createQueryBuilder()
+                    .insert()
+                    .values(values)
+                    .orIgnore()
+                    .returning(["name"])
+                    .execute()
+
+                expect(result.raw).to.have.length(3)
+                expect(
+                    result.generatedMaps.map((map) => map.name),
+                ).to.deep.equal(["a", undefined, "c", "d"])
+                expect(values.map((value) => value.level)).to.deep.equal([
+                    "one",
+                    "two",
+                    "three",
+                    "four",
+                ])
+                // the generated id is the one of its own row
+                expect(
+                    (await repository.findOneByOrFail({ id: values[2].id }))
+                        .name,
+                ).to.equal("c")
+                expect(values[1].id).to.equal("taken")
+            }))
+
+        it("should keep the rows of a split insert with ignored rows", () =>
+            forEachDataSource(async (dataSource) => {
+                const repository = dataSource.getRepository("Tracked")
+                await repository.insert({ id: "id-3", name: "taken" })
+
+                const result = await repository
+                    .createQueryBuilder()
+                    .insert()
+                    .values(
+                        Array.from({ length: 600 }, (_, index) => ({
+                            id: "id-" + index,
+                            name: "n" + index,
+                        })),
+                    )
+                    .orIgnore()
+                    .returning(["name"])
+                    .execute()
+
+                expect(
+                    result.generatedMaps.every((map, index) =>
+                        index === 3
+                            ? map.name === undefined
+                            : map.name === "n" + index,
                     ),
                 ).to.be.true
             }))
@@ -841,9 +953,90 @@ describe("driver > spanner-postgres > dml", () => {
                 expect(found.map((row) => row.str)).to.deep.equal(["own"])
             }))
 
+        it("should only replace the parameters, not casts, strings, identifiers or comments", () =>
+            forEachDataSource(async (dataSource) => {
+                const [sql, parameters] =
+                    dataSource.driver.escapeQueryWithParameters(
+                        `SELECT :text::text, ':text', 'it''s :text', ":text", :...list -- :text\n/* :text */ , :text`,
+                        { text: "v", list: [1, 2] },
+                    )
+                expect(sql).to.equal(
+                    `SELECT $1::text, ':text', 'it''s :text', ":text", $2, $3 -- :text\n/* :text */ , $1`,
+                )
+                expect(parameters).to.deep.equal(["v", 1, 2])
+            }))
+
+        it("should not change the operators of a condition", () =>
+            forEachDataSource(async (dataSource) => {
+                const repository = dataSource.getRepository("Tracked")
+                await repository.insert([
+                    { name: "a", settings: { x: 1 }, price: "1.5" },
+                    { name: "b", settings: { x: 2 }, price: "2.5" },
+                ])
+
+                const settings = Equal({ x: 1 })
+                const price = And(MoreThan("1"), LessThan("2"))
+                for (let run = 0; run < 2; run++) {
+                    for (const where of [{ settings }, { price }]) {
+                        const found = await repository.findBy(where)
+                        expect(found.map((row) => row.name)).to.deep.equal([
+                            "a",
+                        ])
+                    }
+                }
+                expect(settings.value).to.deep.equal({ x: 1 })
+            }))
+
+        it("should count the entities whose joined keys make the same text", () =>
+            forEachDataSource(async (dataSource) => {
+                const repository = dataSource.getRepository("Composite")
+                await repository.insert([
+                    { a: "a|;|b", b: "c" },
+                    { a: "a", b: "b|;|c" },
+                    { a: "1", b: "1:1" },
+                    { a: "11", b: ":1" },
+                ])
+
+                expect(
+                    await repository
+                        .createQueryBuilder("c")
+                        .leftJoin("c.self", "self")
+                        .getCount(),
+                ).to.equal(4)
+
+                // a null does not leave the entity out of the count
+                expect(
+                    await repository
+                        .createQueryBuilder("c")
+                        .setFindOptions({ select: { a: true, note: true } })
+                        .getCount(),
+                ).to.equal(4)
+            }))
+
+        it("should set the version and the deletion date of a saved entity", () =>
+            forEachDataSource(async (dataSource) => {
+                const repository = dataSource.getRepository("Tracked")
+                const entity = await repository.save(
+                    repository.create({ name: "a" }),
+                )
+                expect(entity.version).to.equal(1)
+
+                entity.name = "b"
+                await repository.save(entity)
+                expect(entity.version).to.equal(2)
+
+                await repository.softRemove(entity)
+                expect(entity.deletedAt).to.be.instanceOf(Date)
+                expect(entity.version).to.equal(3)
+
+                await repository.recover(entity)
+                expect(entity.deletedAt).to.equal(null)
+                expect(entity.version).to.equal(4)
+            }))
+
         it("should classify a statement as read-only only when it only reads", () =>
             forEachDataSource(async (dataSource) => {
-                const queryRunner: any = dataSource.createQueryRunner()
+                await using queryRunner: any = dataSource.createQueryRunner()
                 const cases: [string, boolean][] = [
                     ["SELECT 1", true],
                     ["select 1", true],
@@ -875,7 +1068,6 @@ describe("driver > spanner-postgres > dml", () => {
                         JSON.stringify(query),
                     ).to.equal(expected)
                 }
-                await queryRunner.release()
             }))
 
         it("should run a read as a single-use read and a write in a transaction", () =>

@@ -769,6 +769,12 @@ export class MigrationExecutor {
 
         try {
             return await callback(queryRunner)
+        } catch (error) {
+            // the DDL queued by the failed migration must not be sent
+            if (this.dataSource.driver.options.type === "spanner-postgres") {
+                ;(queryRunner as SpannerPostgresQueryRunner).discardDdl()
+            }
+            throw error
         } finally {
             if (!this.queryRunner) {
                 await queryRunner.release()

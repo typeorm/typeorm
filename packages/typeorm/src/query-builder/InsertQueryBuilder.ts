@@ -146,6 +146,24 @@ export class InsertQueryBuilder<
                         this.expressionMap.mainAlias!.metadata.getInsertionReturningColumns()
                 }
 
+                // the rows ignored are not returned, so the ones returned are
+                // matched with the entities by primary key
+                const { onIgnore, onUpdate } = this.expressionMap
+                if (
+                    this.dataSource.driver.options.type ===
+                        "spanner-postgres" &&
+                    (onIgnore || (onUpdate && !onUpdate.overwrite?.length)) &&
+                    this.expressionMap.extraReturningColumns.length > 0
+                ) {
+                    this.expressionMap.extraReturningColumns = [
+                        ...new Set([
+                            ...this.expressionMap.extraReturningColumns,
+                            ...this.expressionMap.mainAlias!.metadata
+                                .primaryColumns,
+                        ]),
+                    ]
+                }
+
                 returningColumns.push(
                     ...this.expressionMap.extraReturningColumns.filter(
                         (c) => !returningColumns.includes(c),

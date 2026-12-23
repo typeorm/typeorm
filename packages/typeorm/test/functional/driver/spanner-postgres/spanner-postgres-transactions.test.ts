@@ -88,7 +88,7 @@ describe("driver > spanner-postgres > transactions", () => {
 
     it("should read its own writes, hidden from others until commit", () =>
         forEachDataSource(async (dataSource) => {
-            const queryRunner = dataSource.createQueryRunner()
+            await using queryRunner = dataSource.createQueryRunner()
             await queryRunner.startTransaction()
             await queryRunner.manager
                 .getRepository("Account")
@@ -105,18 +105,16 @@ describe("driver > spanner-postgres > transactions", () => {
             expect(await dataSource.getRepository("Account").count()).to.equal(
                 1,
             )
-            await queryRunner.release()
         }))
 
     it("should roll back with a query runner", () =>
         forEachDataSource(async (dataSource) => {
-            const queryRunner = dataSource.createQueryRunner()
+            await using queryRunner = dataSource.createQueryRunner()
             await queryRunner.startTransaction()
             await queryRunner.manager
                 .getRepository("Account")
                 .insert({ name: "a" })
             await queryRunner.rollbackTransaction()
-            await queryRunner.release()
 
             expect(await dataSource.getRepository("Account").count()).to.equal(
                 0,
@@ -125,7 +123,7 @@ describe("driver > spanner-postgres > transactions", () => {
 
     it("should throw on a nested transaction, keeping the outer one active", () =>
         forEachDataSource(async (dataSource) => {
-            const queryRunner = dataSource.createQueryRunner()
+            await using queryRunner = dataSource.createQueryRunner()
             await queryRunner.startTransaction()
             await queryRunner.manager
                 .getRepository("Account")
@@ -137,7 +135,6 @@ describe("driver > spanner-postgres > transactions", () => {
             expect(queryRunner.isTransactionActive).to.equal(true)
 
             await queryRunner.commitTransaction()
-            await queryRunner.release()
             expect(await dataSource.getRepository("Account").count()).to.equal(
                 1,
             )
@@ -145,7 +142,7 @@ describe("driver > spanner-postgres > transactions", () => {
 
     it("should throw on a transaction started while another one starts", () =>
         forEachDataSource(async (dataSource) => {
-            const queryRunner = dataSource.createQueryRunner()
+            await using queryRunner = dataSource.createQueryRunner()
 
             const results = await Promise.allSettled([
                 queryRunner.startTransaction(),
@@ -164,12 +161,11 @@ describe("driver > spanner-postgres > transactions", () => {
             )
 
             await queryRunner.rollbackTransaction()
-            await queryRunner.release()
         }))
 
     it("should throw on an EntityManager transaction nested in the same query runner", () =>
         forEachDataSource(async (dataSource) => {
-            const queryRunner = dataSource.createQueryRunner()
+            await using queryRunner = dataSource.createQueryRunner()
             await queryRunner.startTransaction()
             await queryRunner.manager
                 .getRepository("Account")
@@ -178,7 +174,6 @@ describe("driver > spanner-postgres > transactions", () => {
             await expect(
                 queryRunner.manager.transaction(async () => {}),
             ).to.be.rejectedWith(TransactionAlreadyStartedError)
-            await queryRunner.release()
         }))
 
     it("should support SERIALIZABLE and REPEATABLE READ, not READ COMMITTED", () =>
@@ -233,7 +228,7 @@ describe("driver > spanner-postgres > transactions", () => {
 
     it("should leave the query runner usable after a failing implicit write", () =>
         forEachDataSource(async (dataSource) => {
-            const queryRunner = dataSource.createQueryRunner()
+            await using queryRunner = dataSource.createQueryRunner()
             await queryRunner.query(
                 `INSERT INTO "pgtx_account" ("id", "name") VALUES ('dup', 'a')`,
             )
@@ -249,7 +244,6 @@ describe("driver > spanner-postgres > transactions", () => {
             expect(
                 await queryRunner.query(`SELECT "name" FROM "pgtx_account"`),
             ).to.deep.equal([{ name: "c" }])
-            await queryRunner.release()
         }))
 
     it("should apply the default isolation level to implicit writes", async () => {
