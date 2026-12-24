@@ -68,7 +68,7 @@ const config: Config = {
                     // Please change this to your repo.
                     // Remove this to remove the "edit this page" links.
                     editUrl:
-                        "https://github.com/typeorm/typeorm/tree/master/docs/",
+                        "https://github.com/typeorm/typeorm/tree/master/apps/website/",
                 },
                 blog: {
                     showReadingTime: true,
@@ -86,7 +86,7 @@ const config: Config = {
                         copyright: `Copyright © ${new Date().getFullYear()} TypeORM`,
                     },
                     editUrl:
-                        "https://github.com/typeorm/typeorm/tree/master/docs/",
+                        "https://github.com/typeorm/typeorm/tree/master/apps/website/",
                 },
                 sitemap: {
                     lastmod: "datetime",

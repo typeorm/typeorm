@@ -1,6 +1,6 @@
 {
   "name": "typeorm-monorepo",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "private": true,
   "description": "Workspace root for the TypeORM repository",
   "repository": {
@@ -12,7 +12,7 @@
     "changelog": "standard-changelog",
     "check:manifests": "node scripts/check-publishable-manifests.mjs",
     "compile": "pnpm --filter typeorm run compile",
-    "docs:dev": "cd docs && pnpm run start",
+    "docs:dev": "pnpm --filter @typeorm/website run start",
     "format": "prettier --cache --write .",
     "format:ci": "prettier --check .",
     "lint": "pnpm -r run lint",
