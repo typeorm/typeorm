@@ -258,7 +258,7 @@ export class DataSource {
                 try {
                     await this.driver.disconnect()
                 } catch {
-                    // the driver never connected
+                    // don't let a cleanup failure mask the original error
                 }
                 throw error
             }

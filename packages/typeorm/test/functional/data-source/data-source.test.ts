@@ -83,6 +83,7 @@ describe("DataSource", () => {
         })
     })
 
+    // regression test for github issue #13214
     describe("when the driver fails to connect", () => {
         it("should disconnect the database driver", async () => {
             const connectError = new Error("reading the server version failed")
