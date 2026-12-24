@@ -8,6 +8,7 @@ import {
 import type { QueryResultCache } from "../../../src/cache/QueryResultCache"
 import { DataSource } from "../../../src/data-source/DataSource"
 import type { PostgresDataSourceOptions } from "../../../src/driver/postgres/PostgresDataSourceOptions"
+import { PostgresQueryRunner } from "../../../src/driver/postgres/PostgresQueryRunner"
 import { EntityManager } from "../../../src/entity-manager/EntityManager"
 import { CannotGetEntityManagerNotConnectedError } from "../../../src/error/CannotGetEntityManagerNotConnectedError"
 import { NoConnectionForRepositoryError } from "../../../src/error/NoConnectionForRepositoryError"
@@ -78,6 +79,76 @@ describe("DataSource", () => {
                 if (disconnectSpy.notCalled) {
                     await dataSource.driver.disconnect()
                 }
+            }
+        })
+    })
+
+    describe("when the driver fails to connect", () => {
+        it("should disconnect the database driver", async () => {
+            const connectError = new Error("reading the server version failed")
+            const dataSource = new DataSource({
+                type: "better-sqlite3",
+                database: ":memory:",
+            })
+            const originalConnect = dataSource.driver.connect.bind(
+                dataSource.driver,
+            )
+            sinon.stub(dataSource.driver, "connect").callsFake(async () => {
+                await originalConnect()
+                throw connectError
+            })
+            const disconnectSpy = sinon.spy(dataSource.driver, "disconnect")
+
+            await expect(dataSource.initialize()).to.be.rejectedWith(
+                connectError,
+            )
+
+            expect(disconnectSpy).to.have.been.calledOnce
+            expect(dataSource.isInitialized).to.be.false
+        })
+
+        it("should not leave a postgres connection open", async function () {
+            const options = setupSingleTestingConnection("postgres", {
+                entities: [],
+            })
+            if (!options) this.skip()
+
+            const applicationName = "typeorm-failed-connect"
+            const observer = new DataSource(options)
+            await observer.initialize()
+            const versionError = new Error("reading the server version failed")
+            const getVersionStub = sinon
+                .stub(PostgresQueryRunner.prototype, "getVersion")
+                .rejects(versionError)
+            const dataSource = new DataSource({
+                ...options,
+                applicationName,
+            } as PostgresDataSourceOptions)
+
+            try {
+                await expect(dataSource.initialize()).to.be.rejectedWith(
+                    versionError,
+                )
+
+                // the server lists a closed connection for a moment longer
+                let openConnections: { pid: number }[] = []
+                for (let attempt = 0; attempt < 20; attempt++) {
+                    openConnections = await observer.query(
+                        `SELECT pid FROM pg_stat_activity WHERE application_name = $1`,
+                        [applicationName],
+                    )
+                    if (openConnections.length === 0) break
+                    await new Promise((resolve) => setTimeout(resolve, 50))
+                }
+                expect(openConnections).to.deep.equal([])
+
+                getVersionStub.restore()
+                await dataSource.initialize()
+                expect(dataSource.isInitialized).to.be.true
+            } finally {
+                getVersionStub.restore()
+                if (dataSource.isInitialized) await dataSource.destroy()
+                await observer.destroy()
             }
         })
     })

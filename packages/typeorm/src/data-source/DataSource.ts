@@ -250,7 +250,18 @@ export class DataSource {
             )
 
             // connect to the database via its driver
-            await this.driver.connect()
+            try {
+                await this.driver.connect()
+            } catch (error) {
+                // the driver may have opened its pool before it failed (e.g. while
+                // reading the server version), and destroy() cannot close it
+                try {
+                    await this.driver.disconnect()
+                } catch {
+                    // the driver never connected
+                }
+                throw error
+            }
 
             try {
                 // connect to the cache-specific database if cache is enabled
