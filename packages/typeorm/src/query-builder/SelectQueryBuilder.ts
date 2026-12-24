@@ -2643,11 +2643,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                     const selection = this.expressionMap.selects.find(
                         (s) => s.selection === columnName,
                     )
-                    if (
-                        selection &&
-                        !selection.aliasName &&
-                        columnName.indexOf(".") !== -1
-                    ) {
+                    if (columnName.indexOf(".") !== -1) {
                         const criteriaParts = columnName.split(".")
                         const aliasName = criteriaParts[0]
                         const propertyPath = criteriaParts.slice(1).join(".")
@@ -2659,7 +2655,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                                 alias.metadata.findColumnWithPropertyPath(
                                     propertyPath,
                                 )
-                            if (column) {
+                            if (column && selection && !selection.aliasName) {
                                 const orderAlias = DriverUtils.buildAlias(
                                     this.dataSource.driver,
                                     undefined,
@@ -2669,6 +2665,9 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                                 return (
                                     this.escape(orderAlias) + " " + orderValue
                                 )
+                            }
+                            if (column?.isVirtualProperty && column.query) {
+                                return `(${column.query(this.escape(aliasName))}) ${orderValue}`
                             }
                         }
                     }
