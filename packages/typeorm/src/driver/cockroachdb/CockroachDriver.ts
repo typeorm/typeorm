@@ -323,11 +323,17 @@ export class CockroachDriver implements Driver {
      */
     async connect(): Promise<void> {
         if (this.options.replication) {
-            this.slaves = await Promise.all(
-                this.options.replication.slaves.map((slave) => {
-                    return this.createPool(this.options, slave)
-                }),
+            this.slaves = []
+            const replicaPools = this.options.replication.slaves.map(
+                async (slave) => {
+                    this.slaves.push(await this.createPool(this.options, slave))
+                },
             )
+            // wait for every replica, so that disconnect() can close the ones
+            // that opened when another one fails
+            await Promise.allSettled(replicaPools)
+            await Promise.all(replicaPools)
+
             this.master = await this.createPool(
                 this.options,
                 this.options.replication.master,
@@ -372,11 +378,11 @@ export class CockroachDriver implements Driver {
      * Closes connection with database.
      */
     async disconnect(): Promise<void> {
-        if (!this.master) {
+        if (!this.master && !this.slaves.length) {
             throw new ConnectionIsNotSetError("cockroachdb")
         }
 
-        await this.closePool(this.master)
+        if (this.master) await this.closePool(this.master)
         await Promise.all(this.slaves.map((slave) => this.closePool(slave)))
         this.master = undefined
         this.slaves = []

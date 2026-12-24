@@ -85,6 +85,22 @@ describe("DataSource", () => {
 
     // regression test for github issue #13214
     describe("when the driver fails to connect", () => {
+        const applicationName = "typeorm-failed-connect"
+
+        const expectNoOpenConnections = async (observer: DataSource) => {
+            // the server lists a closed connection for a moment longer
+            let openConnections: { pid: number }[] = []
+            for (let attempt = 0; attempt < 20; attempt++) {
+                openConnections = await observer.query(
+                    `SELECT pid FROM pg_stat_activity WHERE application_name = $1`,
+                    [applicationName],
+                )
+                if (openConnections.length === 0) break
+                await new Promise((resolve) => setTimeout(resolve, 50))
+            }
+            expect(openConnections).to.deep.equal([])
+        }
+
         it("should disconnect the database driver", async () => {
             const connectError = new Error("reading the server version failed")
             const dataSource = new DataSource({
@@ -114,7 +130,6 @@ describe("DataSource", () => {
             })
             if (!options) this.skip()
 
-            const applicationName = "typeorm-failed-connect"
             const observer = new DataSource(options)
             await observer.initialize()
             const versionError = new Error("reading the server version failed")
@@ -131,17 +146,7 @@ describe("DataSource", () => {
                     versionError,
                 )
 
-                // the server lists a closed connection for a moment longer
-                let openConnections: { pid: number }[] = []
-                for (let attempt = 0; attempt < 20; attempt++) {
-                    openConnections = await observer.query(
-                        `SELECT pid FROM pg_stat_activity WHERE application_name = $1`,
-                        [applicationName],
-                    )
-                    if (openConnections.length === 0) break
-                    await new Promise((resolve) => setTimeout(resolve, 50))
-                }
-                expect(openConnections).to.deep.equal([])
+                await expectNoOpenConnections(observer)
 
                 getVersionStub.restore()
                 await dataSource.initialize()
@@ -152,6 +157,42 @@ describe("DataSource", () => {
                 await observer.destroy()
             }
         })
+
+        for (const failingServer of ["primary", "replica"]) {
+            it(`should not leave a postgres replica connection open when the ${failingServer} is unreachable`, async function () {
+                const options = setupSingleTestingConnection("postgres", {
+                    entities: [],
+                }) as PostgresDataSourceOptions | undefined
+                if (!options) this.skip()
+
+                const { host, port, username, password, database } = options
+                const reachable = { host, port, username, password, database }
+                const unreachable = { ...reachable, port: 1 }
+                const observer = new DataSource(options)
+                await observer.initialize()
+                const dataSource = new DataSource({
+                    type: "postgres",
+                    applicationName,
+                    replication:
+                        failingServer === "primary"
+                            ? { master: unreachable, slaves: [reachable] }
+                            : {
+                                  master: reachable,
+                                  slaves: [unreachable, reachable],
+                              },
+                })
+
+                try {
+                    await expect(dataSource.initialize())
+                        .to.be.rejected.and.eventually.have.property("code")
+                        .that.equals("ECONNREFUSED")
+
+                    await expectNoOpenConnections(observer)
+                } finally {
+                    await observer.destroy()
+                }
+            })
+        }
     })
 
     // regression test for github issue #12705
