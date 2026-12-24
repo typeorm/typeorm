@@ -1,9 +1,21 @@
 import { expect } from "chai"
 import "reflect-metadata"
 
-import type { DataSource } from "../../../../src"
-import { Migration, MigrationExecutor, Table } from "../../../../src"
+import type {
+    DataSource,
+    MigrationInterface,
+    QueryRunner,
+} from "../../../../src"
+import {
+    Migration,
+    MigrationExecutor,
+    Table,
+    TableColumn,
+} from "../../../../src"
 import { MigrationChecksumMismatchError } from "../../../../src/error/MigrationChecksumMismatchError"
+import { computeMigrationChecksum } from "../../../../src/migration/MigrationChecksum"
+import { PlatformTools } from "../../../../src/platform/PlatformTools"
+import { RandomGenerator } from "../../../../src/util/RandomGenerator"
 import {
     closeTestingConnections,
     createTestingConnections,
@@ -40,17 +52,82 @@ describe("migrations > checksum and executedAt metadata", () => {
                         type: "varchar",
                         length: "40",
                     },
+                    // Inherited by every object, must not be read as a value.
+                    {
+                        name: "constructor",
+                        type: "varchar",
+                        length: "40",
+                    },
                 ],
             },
         })
     })
-    beforeEach(() => reloadTestingDatabases(dataSources))
+    beforeEach(async () => {
+        await reloadTestingDatabases(dataSources)
+        for (const dataSource of dataSources) {
+            setMigrations(dataSource, [new CreatePost1730000000001()])
+            setChecksumCheck(dataSource, false)
+        }
+    })
     after(() => closeTestingConnections(dataSources))
+
+    function setMigrations(
+        dataSource: DataSource,
+        migrations: MigrationInterface[],
+    ) {
+        Object.assign(dataSource, { migrations })
+    }
+
+    function setChecksumCheck(dataSource: DataSource, enabled: boolean) {
+        Object.assign(dataSource.options, { migrationsChecksumCheck: enabled })
+    }
+
+    function createMigration(
+        up: (queryRunner: QueryRunner) => Promise<unknown>,
+        name = "Custom1730000000002",
+    ): MigrationInterface {
+        return {
+            name,
+            up: async (queryRunner) => {
+                await up(queryRunner)
+            },
+            down: async () => {},
+        }
+    }
+
+    /**
+     * Executes a migration, then verifies it against another version of it.
+     *
+     * @param dataSource
+     * @param executed
+     * @param current
+     */
+    async function runAndVerify(
+        dataSource: DataSource,
+        executed: MigrationInterface,
+        current: MigrationInterface = executed,
+    ) {
+        setMigrations(dataSource, [new CreatePost1730000000001(), executed])
+        await dataSource.runMigrations({ transaction: "none" })
+        setMigrations(dataSource, [new CreatePost1730000000001(), current])
+        setChecksumCheck(dataSource, true)
+        return dataSource.runMigrations({ transaction: "none" })
+    }
+
+    async function getStoredMigration(dataSource: DataSource) {
+        const [migration] = await new MigrationExecutor(
+            dataSource,
+        ).getExecutedMigrations()
+        return migration
+    }
+
+    const insertPost = (id: string) => (queryRunner: QueryRunner) =>
+        queryRunner.query(`INSERT INTO issue3375_post(id) VALUES ('${id}')`)
 
     async function createLegacyMigrationsTable(
         dataSource: DataSource,
     ): Promise<string> {
-        const queryRunner = dataSource.createQueryRunner()
+        await using queryRunner = dataSource.createQueryRunner()
         const migrationsTable = dataSource.driver.buildTableName(
             dataSource.options.migrationsTableName ?? "migrations",
             dataSource.driver.schema,
@@ -94,7 +171,6 @@ describe("migrations > checksum and executedAt metadata", () => {
                 ],
             }),
         )
-        await queryRunner.release()
         return migrationsTable
     }
 
@@ -131,10 +207,7 @@ describe("migrations > checksum and executedAt metadata", () => {
                 const stored = rows[0].checksum ?? rows[0].CHECKSUM
                 expect(stored).to.match(/^[a-f0-9]{64}$/)
 
-                const options = dataSource.options as {
-                    migrationsChecksumCheck?: boolean
-                }
-                options.migrationsChecksumCheck = true
+                setChecksumCheck(dataSource, true)
                 await dataSource.runMigrations({ transaction: "none" })
             }),
         ))
@@ -154,6 +227,13 @@ describe("migrations > checksum and executedAt metadata", () => {
                 expect(rows[0].executedBy ?? rows[0].executedby).to.equal(
                     "ci-bot",
                 )
+                const stored = await getStoredMigration(dataSource)
+                expect(stored.metadata).to.include({ executedBy: "ci-bot" })
+                expect(
+                    Object.entries(stored.metadata!).find(
+                        ([name]) => name === "constructor",
+                    ),
+                ).to.deep.equal(["constructor", null])
             }),
         ))
 
@@ -165,9 +245,8 @@ describe("migrations > checksum and executedAt metadata", () => {
 
                 await dataSource.runMigrations({ transaction: "none" })
 
-                const inspectRunner = dataSource.createQueryRunner()
+                await using inspectRunner = dataSource.createQueryRunner()
                 const table = await inspectRunner.getTable(migrationsTable)
-                await inspectRunner.release()
                 expect(table?.findColumnByName("executedAt")).to.not.equal(
                     undefined,
                 )
@@ -202,9 +281,8 @@ describe("migrations > checksum and executedAt metadata", () => {
                 const executor = new MigrationExecutor(dataSource)
                 await executor.insertMigration(migration)
 
-                const inspectRunner = dataSource.createQueryRunner()
+                await using inspectRunner = dataSource.createQueryRunner()
                 const table = await inspectRunner.getTable(migrationsTable)
-                await inspectRunner.release()
                 expect(table?.findColumnByName("executedAt")).to.not.equal(
                     undefined,
                 )
@@ -240,9 +318,8 @@ describe("migrations > checksum and executedAt metadata", () => {
                     await createLegacyMigrationsTable(dataSource)
                 await executor.insertMigration(migration)
 
-                const inspectRunner = dataSource.createQueryRunner()
+                await using inspectRunner = dataSource.createQueryRunner()
                 const table = await inspectRunner.getTable(migrationsTable)
-                await inspectRunner.release()
                 expect(table?.findColumnByName("executedAt")).to.not.equal(
                     undefined,
                 )
@@ -277,10 +354,7 @@ describe("migrations > checksum and executedAt metadata", () => {
                     )} = '${fakeChecksum}'`,
                 )
 
-                const options = dataSource.options as {
-                    migrationsChecksumCheck?: boolean
-                }
-                options.migrationsChecksumCheck = true
+                setChecksumCheck(dataSource, true)
 
                 try {
                     await dataSource.runMigrations({ transaction: "none" })
@@ -300,4 +374,166 @@ describe("migrations > checksum and executedAt metadata", () => {
                 }
             }),
         ))
+
+    it("does not alter a legacy migrations table when listing migrations", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const migrationsTable =
+                    await createLegacyMigrationsTable(dataSource)
+
+                expect(await dataSource.showMigrations()).to.equal(true)
+
+                await using inspectRunner = dataSource.createQueryRunner()
+                const table = await inspectRunner.getTable(migrationsTable)
+                expect(table?.columns).to.have.lengthOf(3)
+            }),
+        ))
+
+    it("detects changed SQL", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await expect(
+                    runAndVerify(
+                        dataSource,
+                        createMigration(insertPost("1")),
+                        createMigration(insertPost("2")),
+                    ),
+                ).to.be.rejectedWith(MigrationChecksumMismatchError)
+            }),
+        ))
+
+    it("does not write to the database during verification", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                // would fail with a duplicate key if executed twice
+                await runAndVerify(dataSource, createMigration(insertPost("1")))
+            }),
+        ))
+
+    it("ignores bound values, line endings and transaction control", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                let run = 0
+                await runAndVerify(
+                    dataSource,
+                    createMigration(async (queryRunner) => {
+                        run++
+                        await queryRunner.manager
+                            .createQueryBuilder()
+                            .delete()
+                            .from("issue3375_post")
+                            .where("id = :id", { id: `${Date.now()}-${run}` })
+                            .execute()
+                        await queryRunner.query(
+                            run === 1
+                                ? "DELETE FROM issue3375_post\r\nWHERE id = '1'"
+                                : "DELETE FROM issue3375_post\nWHERE id = '1'",
+                        )
+                        await queryRunner.startTransaction()
+                        await queryRunner.commitTransaction()
+                    }),
+                )
+                expect(run).to.equal(2)
+            }),
+        ))
+
+    it("does not store a checksum when the SQL can depend on the database", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const migration = createMigration(async (queryRunner) => {
+                    await queryRunner.addColumn(
+                        "issue3375_post",
+                        new TableColumn({
+                            name: "title",
+                            type: "varchar",
+                            length: "10",
+                            isNullable: true,
+                        }),
+                    )
+                    await queryRunner.dropColumn("issue3375_post", "title")
+                })
+
+                await runAndVerify(dataSource, migration)
+
+                const stored = await getStoredMigration(dataSource)
+                expect(stored.name).to.equal("Custom1730000000002")
+                expect(stored.checksum).to.equal(undefined)
+            }),
+        ))
+
+    it("does not reach the database through the data source during verification", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                let run = 0
+                await runAndVerify(
+                    dataSource,
+                    createMigration(async (queryRunner) => {
+                        run++
+                        if (run === 1) return
+                        await queryRunner.dataSource.query(
+                            "DROP TABLE issue3375_post",
+                        )
+                    }),
+                )
+
+                expect(run).to.equal(2)
+                await using queryRunner = dataSource.createQueryRunner()
+                expect(await queryRunner.hasTable("issue3375_post")).to.equal(
+                    true,
+                )
+            }),
+        ))
+
+    it("leaves the SQL memory of the given query runner untouched", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await dataSource.runMigrations()
+                setChecksumCheck(dataSource, true)
+
+                await using queryRunner = dataSource.createQueryRunner()
+                queryRunner.clearSqlMemory()
+                await new MigrationExecutor(
+                    dataSource,
+                    queryRunner,
+                ).executePendingMigrations()
+
+                expect(queryRunner.getMemorySql().upQueries).to.be.empty
+            }),
+        ))
+
+    it("rejects an executed migration that was renamed", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await expect(
+                    runAndVerify(
+                        dataSource,
+                        createMigration(insertPost("1")),
+                        createMigration(
+                            insertPost("1"),
+                            "Renamed1730000000002",
+                        ),
+                    ),
+                ).to.be.rejectedWith("was renamed to")
+            }),
+        ))
+
+    it("distinguishes one query from two", () => {
+        expect(computeMigrationChecksum("Name", ["a\nb"])).to.not.equal(
+            computeMigrationChecksum("Name", ["a", "b"]),
+        )
+    })
+
+    it("computes the same SHA-256 digest with and without node:crypto", () => {
+        for (const input of [
+            "",
+            "abc",
+            "é漢😀",
+            "a".repeat(55),
+            "a".repeat(64),
+        ]) {
+            expect(RandomGenerator.sha256(input)).to.equal(
+                PlatformTools.sha256(input),
+            )
+        }
+    })
 })

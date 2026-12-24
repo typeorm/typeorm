@@ -1,5 +1,6 @@
 import { Table } from "../schema-builder/table/Table"
 import { TableColumn } from "../schema-builder/table/TableColumn"
+import type { TableColumnOptions } from "../schema-builder/options/TableColumnOptions"
 import type { DataSource } from "../data-source/DataSource"
 import { Migration } from "./Migration"
 import type { ObjectLiteral } from "../common/ObjectLiteral"
@@ -12,12 +13,14 @@ import {
     TypeORMError,
 } from "../error"
 import { InstanceChecker } from "../util/InstanceChecker"
+import type { RecordedMigrationSql } from "./MigrationChecksum"
 import {
     computeMigrationChecksum,
-    formatSqlForChecksum,
-    sqlStatementsForDisplay,
-} from "./MigrationSource"
-import { QueryResult } from "../query-runner/QueryResult"
+    createRecordingQueryRunner,
+    recordMigrationSql,
+    supportsMigrationChecksum,
+} from "./MigrationChecksum"
+import { DriverUtils } from "../driver/DriverUtils"
 
 /**
  * Executes migrations: runs pending and reverts previously executed migrations.
@@ -86,6 +89,7 @@ export class MigrationExecutor {
     public async executeMigration(migration: Migration): Promise<Migration> {
         return this.withQueryRunner(async (queryRunner) => {
             await this.createMigrationsTableIfNotExist(queryRunner)
+            await this.addMissingMigrationsTableColumns(queryRunner)
 
             // create typeorm_metadata table if it's not created yet
             const schemaBuilder = this.dataSource.driver.createSchemaBuilder()
@@ -94,20 +98,7 @@ export class MigrationExecutor {
             }
 
             await queryRunner.beforeMigration()
-            if (!migration.instance) {
-                throw new TypeORMError(
-                    `Cannot execute migration "${migration.name}" because it has no instance.`,
-                )
-            }
-            const captured = await this.captureMigrationSql(
-                queryRunner,
-                () => migration.instance!.up(queryRunner),
-                true,
-            )
-            migration.checksum = computeMigrationChecksum(
-                migration.name,
-                captured,
-            )
+            await this.runMigrationUp(queryRunner, migration)
             await queryRunner.afterMigration()
             await this.insertExecutedMigration(queryRunner, migration)
 
@@ -156,9 +147,11 @@ export class MigrationExecutor {
      * @param migration
      */
     public insertMigration(migration: Migration): Promise<void> {
-        return this.withQueryRunner((q) =>
-            this.insertExecutedMigration(q, migration, { recordOnly: true }),
-        )
+        return this.withQueryRunner(async (q) => {
+            await this.createMigrationsTableIfNotExist(q)
+            await this.addMissingMigrationsTableColumns(q)
+            await this.insertExecutedMigration(q, migration)
+        })
     }
 
     /**
@@ -219,8 +212,14 @@ export class MigrationExecutor {
      * thus not saved in the database.
      */
     async executePendingMigrations(): Promise<Migration[]> {
-        const queryRunner =
-            this.queryRunner ?? this.dataSource.createQueryRunner()
+        return this.withQueryRunner((queryRunner) =>
+            this.runPendingMigrations(queryRunner),
+        )
+    }
+
+    protected async runPendingMigrations(
+        queryRunner: QueryRunner,
+    ): Promise<Migration[]> {
         // create migrations table if it's not created yet
         await this.createMigrationsTableIfNotExist(queryRunner)
 
@@ -242,18 +241,11 @@ export class MigrationExecutor {
         const allMigrations = this.getMigrations()
 
         if (this.dataSource.options.migrationsChecksumCheck) {
-            try {
-                await this.verifyExecutedMigrationChecksums(
-                    queryRunner,
-                    executedMigrations,
-                    allMigrations,
-                )
-            } catch (error) {
-                // release the query runner we created so a checksum failure
-                // does not hold a pooled connection
-                if (!this.queryRunner) await queryRunner.release()
-                throw error
-            }
+            await this.verifyExecutedMigrationChecksums(
+                queryRunner,
+                executedMigrations,
+                allMigrations,
+            )
         }
 
         // variable to store all migrations we did successfully
@@ -279,10 +271,10 @@ export class MigrationExecutor {
         // if no migrations are pending then nothing to do here
         if (!pendingMigrations.length) {
             this.dataSource.logger.logSchemaBuild(`No migrations are pending`)
-            // if query runner was created by us then release it
-            if (!this.queryRunner) await queryRunner.release()
             return []
         }
+
+        await this.addMissingMigrationsTableColumns(queryRunner)
 
         // log information about migration execution
         this.dataSource.logger.logSchemaBuild(
@@ -377,7 +369,7 @@ export class MigrationExecutor {
                     transactionStartedByUs = true
                 }
 
-                await this.captureAndRunPendingMigration(queryRunner, migration)
+                await this.runMigrationUp(queryRunner, migration)
                     .catch((error) => {
                         // informative log about migration failure
                         this.dataSource.logger.logMigration(
@@ -423,9 +415,6 @@ export class MigrationExecutor {
             }
 
             throw err
-        } finally {
-            // if query runner was created by us then release it
-            if (!this.queryRunner) await queryRunner.release()
         }
         return successMigrations
     }
@@ -582,34 +571,10 @@ export class MigrationExecutor {
                             }),
                             isNullable: false,
                         },
-                        {
-                            name: "executedAt",
-                            type: this.dataSource.driver.normalizeType({
-                                type: this.dataSource.driver.mappedDataTypes
-                                    .migrationTimestamp,
-                            }),
-                            isNullable: true,
-                        },
-                        {
-                            name: "checksum",
-                            type: this.dataSource.driver.normalizeType({
-                                type: this.dataSource.driver.mappedDataTypes
-                                    .migrationName,
-                            }),
-                            length: "64",
-                            isNullable: true,
-                        },
-                        ...this.getMigrationsExtraColumns().map((column) => ({
-                            name: column.name,
-                            type: column.type,
-                            length: column.length,
-                            isNullable: true,
-                        })),
+                        ...this.getMigrationsMetadataColumns(),
                     ],
                 }),
             )
-        } else {
-            await this.ensureMigrationsTableColumns(queryRunner)
         }
     }
 
@@ -643,7 +608,7 @@ export class MigrationExecutor {
                     migrationRaw,
                     "checksum",
                 )
-                return new Migration(
+                const migration = new Migration(
                     parseInt(migrationRaw["id"]),
                     parseInt(migrationRaw["timestamp"]),
                     migrationRaw["name"],
@@ -654,6 +619,16 @@ export class MigrationExecutor {
                         : undefined,
                     checksumRaw != null ? String(checksumRaw) : undefined,
                 )
+                const extraColumns = this.getMigrationsExtraColumns()
+                if (extraColumns.length > 0) {
+                    migration.metadata = Object.fromEntries(
+                        extraColumns.map(({ name }) => [
+                            name,
+                            this.getRawMigrationValue(migrationRaw, name),
+                        ]),
+                    )
+                }
+                return migration
             })
         }
     }
@@ -735,17 +710,12 @@ export class MigrationExecutor {
      *
      * @param queryRunner
      * @param migration
-     * @param options
-     * @param options.recordOnly
      */
     protected async insertExecutedMigration(
         queryRunner: QueryRunner,
         migration: Migration,
-        options?: { recordOnly?: boolean },
     ): Promise<void> {
-        await this.createMigrationsTableIfNotExist(queryRunner)
-
-        const values: ObjectLiteral = {}
+        let values: ObjectLiteral = {}
         if (this.dataSource.driver.options.type === "mssql") {
             values["timestamp"] = new MssqlParameter(
                 migration.timestamp,
@@ -765,15 +735,20 @@ export class MigrationExecutor {
             values["name"] = migration.name
         }
         values["executedAt"] = Date.now()
-        values["checksum"] = await this.resolveMigrationChecksum(
-            queryRunner,
-            migration,
-            options,
-        )
+        values["checksum"] = migration.checksum ?? null
 
-        for (const column of this.getMigrationsExtraColumns()) {
-            values[column.name] =
-                migration.instance?.migrationMetadata?.[column.name] ?? null
+        // only own properties count, a column can be named e.g. "constructor"
+        const metadata = new Map(
+            Object.entries(migration.instance?.migrationMetadata ?? {}),
+        )
+        values = {
+            ...values,
+            ...Object.fromEntries(
+                this.getMigrationsExtraColumns().map(({ name }) => [
+                    name,
+                    metadata.get(name) ?? null,
+                ]),
+            ),
         }
 
         if (this.dataSource.driver.options.type === "mongodb") {
@@ -855,164 +830,124 @@ export class MigrationExecutor {
         }
     }
 
-    protected async captureAndRunPendingMigration(
+    /**
+     * Runs `up()` and sets the checksum of the migration, unless its SQL cannot
+     * be reproduced for verification.
+     *
+     * @param queryRunner
+     * @param migration
+     */
+    protected async runMigrationUp(
         queryRunner: QueryRunner,
         migration: Migration,
     ): Promise<void> {
-        const captured = await this.captureMigrationSql(
-            queryRunner,
-            () => migration.instance!.up(queryRunner),
-            true,
+        const recorded = await recordMigrationSql(queryRunner, () =>
+            migration.instance!.up(queryRunner),
         )
-        migration.checksum = computeMigrationChecksum(migration.name, captured)
+        migration.checksum =
+            recorded.reproducible && supportsMigrationChecksum(this.dataSource)
+                ? computeMigrationChecksum(migration.name, recorded.statements)
+                : undefined
     }
 
     /**
-     * Collects SQL from `up()`, including schema-builder queries and raw
-     * `queryRunner.query()` calls.
-     * When `execute` is false, queries are recorded but not sent to the database.
+     * Compares the stored checksums with the SQL that the migrations in the
+     * source code generate now. Does not send SQL to the database.
      *
      * @param queryRunner
-     * @param run
-     * @param execute
+     * @param executedMigrations
+     * @param sourceMigrations
      */
-    protected async captureMigrationSql(
-        queryRunner: QueryRunner,
-        run: () => Promise<void>,
-        execute: boolean,
-    ): Promise<string[]> {
-        if (this.dataSource.driver.options.type === "mongodb") {
-            if (execute) {
-                await run()
-            }
-            return []
-        }
-
-        const statements: string[] = []
-        const originalQuery = queryRunner.query.bind(queryRunner)
-        queryRunner.query = ((
-            query: string,
-            parameters?: any,
-            useStructuredResult?: boolean,
-        ) => {
-            statements.push(formatSqlForChecksum(query, parameters))
-            if (execute) {
-                if (useStructuredResult === true) {
-                    return originalQuery(query, parameters, true)
-                }
-                return originalQuery(query, parameters)
-            }
-            if (useStructuredResult === true) {
-                const result = new QueryResult()
-                result.records = []
-                result.raw = []
-                return Promise.resolve(result)
-            }
-            return Promise.resolve([])
-        }) as QueryRunner["query"]
-
-        try {
-            await run()
-        } finally {
-            queryRunner.query = originalQuery
-        }
-
-        return statements
-    }
-
-    protected async resolveMigrationChecksum(
-        queryRunner: QueryRunner,
-        migration: Migration,
-        options?: { recordOnly?: boolean },
-    ): Promise<string | null> {
-        if (!migration.instance) {
-            return null
-        }
-        if (migration.checksum) {
-            return migration.checksum
-        }
-        // Fake runs and insertMigration() only record a row; they must not
-        // execute migration code while resolving a checksum.
-        if (options?.recordOnly || this.fake) {
-            return null
-        }
-
-        const captured = await this.captureMigrationSql(
-            queryRunner,
-            () => migration.instance!.up(queryRunner),
-            false,
-        )
-        return computeMigrationChecksum(migration.name, captured)
-    }
-
     protected async verifyExecutedMigrationChecksums(
         queryRunner: QueryRunner,
         executedMigrations: Migration[],
         sourceMigrations: Migration[],
-    ) {
-        if (this.dataSource.driver.options.type === "mongodb") {
-            return
-        }
+    ): Promise<void> {
+        if (!supportsMigrationChecksum(this.dataSource)) return
 
-        const sourceMigrationsByName = new Map(
-            sourceMigrations.map((migration) => [migration.name, migration]),
-        )
+        const executedNames = new Set(executedMigrations.map((m) => m.name))
 
-        for (const executedMigration of executedMigrations) {
-            if (!executedMigration.checksum) {
+        for (const { name, timestamp, checksum } of executedMigrations) {
+            if (!checksum) continue
+
+            const source = sourceMigrations.find((m) => m.name === name)
+            if (!source) {
+                const renamed = sourceMigrations.find(
+                    (m) =>
+                        m.timestamp === timestamp && !executedNames.has(m.name),
+                )
+                if (renamed) {
+                    throw new TypeORMError(
+                        `Migration "${name}" was already executed, but it was renamed to "${renamed.name}" and would run again.`,
+                    )
+                }
                 continue
             }
 
-            const sourceMigration = sourceMigrationsByName.get(
-                executedMigration.name,
-            )
-            if (!sourceMigration?.instance) {
-                continue
+            const recorded: RecordedMigrationSql = {
+                statements: [],
+                reproducible: true,
+            }
+            try {
+                await source.instance!.up(
+                    createRecordingQueryRunner(queryRunner, recorded),
+                )
+            } catch (error) {
+                // A migration that now reads from the database has changed,
+                // because no checksum is stored for such migrations.
+                if (recorded.reproducible) {
+                    this.dataSource.logger.logMigration(
+                        `Checksum of migration "${name}" could not be verified, error: ${error?.message}`,
+                    )
+                    continue
+                }
             }
 
-            const capturedSql = await this.captureMigrationSql(
-                queryRunner,
-                () => sourceMigration.instance!.up(queryRunner),
-                false,
-            )
-            const currentSql = sqlStatementsForDisplay(capturedSql)
             const currentChecksum = computeMigrationChecksum(
-                sourceMigration.name,
-                capturedSql,
+                name,
+                recorded.statements,
             )
-            if (currentChecksum !== executedMigration.checksum) {
-                this.dataSource.logger.logMigration(
-                    `Checksum mismatch for "${executedMigration.name}". SQL used for current checksum:\n${currentSql}`,
-                )
-                throw new MigrationChecksumMismatchError(
-                    executedMigration.name,
-                    executedMigration.checksum,
+            if (currentChecksum !== checksum) {
+                const error = new MigrationChecksumMismatchError(
+                    name,
+                    checksum,
                     currentChecksum,
-                    currentSql,
+                    recorded.statements.join("\n"),
                 )
+                this.dataSource.logger.logMigration(error.message)
+                throw error
             }
         }
     }
 
-    protected buildExecutedAtColumn(): TableColumn {
-        return new TableColumn({
-            name: "executedAt",
-            type: this.dataSource.driver.normalizeType({
-                type: this.dataSource.driver.mappedDataTypes.migrationTimestamp,
-            }),
-            isNullable: true,
-        })
-    }
-
-    protected buildChecksumColumn(): TableColumn {
-        return new TableColumn({
-            name: "checksum",
-            type: this.dataSource.driver.normalizeType({
-                type: this.dataSource.driver.mappedDataTypes.migrationName,
-            }),
-            length: "64",
-            isNullable: true,
-        })
+    /**
+     * Columns of the migrations table that older versions did not create.
+     */
+    protected getMigrationsMetadataColumns(): TableColumnOptions[] {
+        const { driver } = this.dataSource
+        return [
+            {
+                name: "executedAt",
+                type: driver.normalizeType({
+                    type: driver.mappedDataTypes.migrationTimestamp,
+                }),
+                isNullable: true,
+            },
+            {
+                name: "checksum",
+                type: driver.normalizeType({
+                    type: driver.mappedDataTypes.migrationName,
+                }),
+                length: "64",
+                isNullable: true,
+            },
+            ...this.getMigrationsExtraColumns().map((column) => ({
+                name: column.name,
+                type: driver.normalizeType(column),
+                length: column.length,
+                isNullable: true,
+            })),
+        ]
     }
 
     protected getRawMigrationValue(
@@ -1065,41 +1000,38 @@ export class MigrationExecutor {
         return columns
     }
 
-    protected async ensureMigrationsTableColumns(
+    /**
+     * Adds the metadata columns to a migrations table created by an older version.
+     *
+     * @param queryRunner
+     */
+    protected async addMissingMigrationsTableColumns(
         queryRunner: QueryRunner,
     ): Promise<void> {
-        // Read the table once and diff in memory instead of issuing one
-        // hasColumn round-trip per column on every startup.
+        if (this.dataSource.driver.options.type === "mongodb") return
+
         const table = await queryRunner.getTable(this.migrationsTable)
-        if (!table) {
-            return
-        }
+        if (!table) return
 
-        // Match by exact name: identifiers are quoted, so on case-sensitive
-        // databases "Checksum" and "checksum" are different columns and the
-        // insert would target the exact-case name.
-        const missingColumns: TableColumn[] = []
-        if (!table.findColumnByName("executedAt")) {
-            missingColumns.push(this.buildExecutedAtColumn())
-        }
-        if (!table.findColumnByName("checksum")) {
-            missingColumns.push(this.buildChecksumColumn())
-        }
-        for (const column of this.getMigrationsExtraColumns()) {
-            if (!table.findColumnByName(column.name)) {
-                missingColumns.push(
-                    new TableColumn({
-                        name: column.name,
-                        type: column.type,
-                        length: column.length,
-                        isNullable: true,
-                    }),
-                )
-            }
-        }
+        const { driver } = this.dataSource
+        const ignoreCase =
+            DriverUtils.isSQLiteFamily(driver) ||
+            DriverUtils.isMySQLFamily(driver) ||
+            driver.options.type === "mssql"
+        const toKey = (name: string) => (ignoreCase ? name.toLowerCase() : name)
 
-        if (missingColumns.length > 0) {
-            await queryRunner.addColumns(this.migrationsTable, missingColumns)
+        const existingNames = new Set(table.columns.map((c) => toKey(c.name)))
+        const missingColumns = this.getMigrationsMetadataColumns()
+            .filter((column) => !existingNames.has(toKey(column.name)))
+            .map((column) => new TableColumn(column))
+        if (missingColumns.length === 0) return
+
+        // SQLite recreates the table, which fails if foreign keys reference it
+        await queryRunner.beforeMigration()
+        try {
+            await queryRunner.addColumns(table, missingColumns)
+        } finally {
+            await queryRunner.afterMigration()
         }
     }
 }

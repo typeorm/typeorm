@@ -17,7 +17,7 @@ export class MigrationChecksumMismatchError extends TypeORMError {
         currentSql: string,
     ) {
         super(
-            `Migration "${migrationName}" checksum mismatch (stored: ${storedChecksum}, current: ${currentChecksum}). This can mean the generated SQL changed, or that SQL was produced differently across environments. Compare the SQL used for the current checksum (bound parameters omitted):\n${currentSql}\nSet migrationsChecksumCheck to false to skip this check.`,
+            `Migration "${migrationName}" checksum mismatch (stored: ${storedChecksum}, current: ${currentChecksum}). Its SQL has changed since it was executed, or was generated differently in this environment. Current SQL without bound parameters:\n${currentSql}\nSet migrationsChecksumCheck to false to skip this check.`,
         )
         this.migrationName = migrationName
         this.storedChecksum = storedChecksum
