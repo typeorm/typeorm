@@ -1618,7 +1618,7 @@ export class SpannerPostgresQueryRunner extends SpannerQueryRunner {
             `AND "rc"."constraint_name" = "tc"."constraint_name" ` +
             `INNER JOIN "information_schema"."index_columns" "ic" ON "ic"."table_schema" = "rc"."unique_constraint_schema" ` +
             `AND "ic"."index_name" = "rc"."unique_constraint_name" ` +
-            `WHERE "tc"."constraint_type" = 'FOREIGN KEY' AND (${condition('"tc"."table_schema"', '"tc"."table_name"')}) ` +
+            `WHERE "tc"."constraint_type" = 'FOREIGN KEY' AND "ic"."ordinal_position" IS NOT NULL AND (${condition('"tc"."table_schema"', '"tc"."table_name"')}) ` +
             `ORDER BY 1, 2, 4`
 
         const [

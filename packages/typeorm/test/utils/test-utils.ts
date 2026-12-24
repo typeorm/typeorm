@@ -11,6 +11,7 @@ import type {
 } from "../../src"
 import { DataSource, getMetadataArgsStorage, Table } from "../../src"
 import type { QueryResultCache } from "../../src/cache/QueryResultCache"
+import type { SpannerPostgresDataSourceOptions } from "../../src/driver/spanner-postgres/SpannerPostgresDataSourceOptions"
 import path from "path"
 import { ObjectUtils } from "../../src/util/ObjectUtils"
 import type { EntitySubscriberMetadataArgs } from "../../src/metadata-args/EntitySubscriberMetadataArgs"
@@ -354,41 +355,39 @@ getMetadataArgsStorage().entitySubscribers.push({
     target: GeneratedColumnReplacerSubscriber,
 } as EntitySubscriberMetadataArgs)
 
+const spannerPostgresDatabases = new Set<string>()
+
 /**
- * Creates, if missing, the PostgreSQL dialect databases of the `spanner-postgres`
- * connections in ormconfig.json. The emulator only starts with a GoogleSQL
- * database, and a database dialect can only be chosen when it is created.
+ * Creates, if missing, the PostgreSQL dialect database of a `spanner-postgres`
+ * connection. The emulator only starts with a GoogleSQL database, and a
+ * database dialect can only be chosen when it is created.
  */
-export async function ensureSpannerPostgresDatabases(): Promise<void> {
-    const configs = getTypeOrmConfig().filter(
-        (config) => config.type === "spanner-postgres" && config.skip !== true,
-    ) as (TestingConnectionOptions & {
+async function ensureSpannerPostgresDatabase(
+    options: SpannerPostgresDataSourceOptions & {
         host?: string
         port?: number
-        projectId?: string
-        instanceId?: string
-        databaseId?: string
-    })[]
+    },
+): Promise<void> {
+    const databaseId = options.databaseId!
+    if (spannerPostgresDatabases.has(databaseId)) return
 
-    for (const config of configs) {
-        process.env.SPANNER_EMULATOR_HOST = `${config.host ?? "localhost"}:${config.port ?? 9010}`
+    process.env.SPANNER_EMULATOR_HOST = `${options.host ?? "localhost"}:${options.port ?? 9010}`
 
-        const { Spanner } = await import("@google-cloud/spanner")
-        const spanner = new Spanner({ projectId: config.projectId })
-        const instance = spanner.instance(config.instanceId!)
-        const databaseId = config.databaseId!
+    const { Spanner } = await import("@google-cloud/spanner")
+    const spanner = new Spanner({ projectId: options.projectId })
+    const instance = spanner.instance(options.instanceId!)
 
-        const [exists] = await instance.database(databaseId).exists()
-        if (!exists) {
-            const [, operation] = await instance.createDatabase(databaseId, {
-                databaseDialect: "POSTGRESQL",
-                // the client would otherwise send GoogleSQL quoting
-                createStatement: `CREATE DATABASE "${databaseId}"`,
-            } as any)
-            await operation.promise()
-        }
-        await spanner.close()
+    const [exists] = await instance.database(databaseId).exists()
+    if (!exists) {
+        const [, operation] = await instance.createDatabase(databaseId, {
+            databaseDialect: "POSTGRESQL",
+            // the client would otherwise send GoogleSQL quoting
+            createStatement: `CREATE DATABASE "${databaseId}"`,
+        } as any)
+        await operation.promise()
     }
+    await spanner.close()
+    spannerPostgresDatabases.add(databaseId)
 }
 
 export function createDataSource(options: DataSourceOptions): DataSource {
@@ -431,6 +430,8 @@ export async function createTestingConnections(
     const dataSourceOptions = setupTestingConnections(options)
     const dataSources: DataSource[] = []
     for (const options of dataSourceOptions) {
+        if (options.type === "spanner-postgres")
+            await ensureSpannerPostgresDatabase(options)
         const dataSource = createDataSource(options)
         await dataSource.initialize()
         dataSources.push(dataSource)

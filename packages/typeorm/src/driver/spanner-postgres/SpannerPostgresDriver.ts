@@ -994,9 +994,10 @@ export class SpannerPostgresDriver extends SpannerDriver {
 
         if (type === "jsonb" && isQuoted(a) && isQuoted(b)) {
             try {
-                return (
-                    JSON.stringify(JSON.parse(unquote(a))) ===
-                    JSON.stringify(JSON.parse(unquote(b)))
+                // Spanner does not keep the order of the keys
+                return OrmUtils.deepCompare(
+                    JSON.parse(unquote(a)),
+                    JSON.parse(unquote(b)),
                 )
             } catch {
                 return false

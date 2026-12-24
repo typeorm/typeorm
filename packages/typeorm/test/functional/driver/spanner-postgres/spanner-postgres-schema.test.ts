@@ -390,6 +390,11 @@ describe("driver > spanner-postgres > schema", () => {
                         id: { type: "bigint", primary: true },
                         label: { type: "varchar", length: 20, default: label },
                         code: { type: "varchar", length: 20, default: "007" },
+                        // Spanner sorts the keys
+                        config: {
+                            type: "jsonb",
+                            default: { zeta: 1, a: { y: null, b: [2, 1] } },
+                        },
                         tags: {
                             type: "varchar",
                             array: true,
@@ -1231,13 +1236,20 @@ describe("driver > spanner-postgres > schema", () => {
                     .to.be.true
                 expect(driver.compareDefaultValues("LOWER('A')", "lower('a')"))
                     .to.be.false
-                expect(
-                    driver.compareDefaultValues(
-                        `'{"a":1}'`,
-                        `'{"a": 1}'`,
-                        "jsonb",
-                    ),
-                ).to.be.true
+            }))
+
+        it("should compare the jsonb defaults by content", () =>
+            forEachDataSource(async (dataSource) => {
+                const driver = dataSource.driver as SpannerPostgresDriver
+                const same = (a: string, b: string) =>
+                    driver.compareDefaultValues(`'${a}'`, `'${b}'`, "jsonb")
+
+                expect(same('{"b":1,"a":[1,2]}', '{"a": [1, 2], "b": 1}')).to.be
+                    .true
+                expect(same("[1,2]", "[2, 1]")).to.be.false
+                expect(same('{"a":1}', '{"a": 1, "b": null}')).to.be.false
+                expect(same('{"a":"X"}', '{"a": "x"}')).to.be.false
+                expect(same("null", "{}")).to.be.false
             }))
 
         it("should reject changes of a column Spanner cannot make", () =>
