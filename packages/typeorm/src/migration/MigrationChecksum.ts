@@ -39,11 +39,13 @@ function normalizeSql(sql: string): string {
 }
 
 /**
- * Checks if a statement only returns data from the database.
+ * Checks if a statement returns data from the database.
  *
  * @param sql
  */
-function isReadStatement(sql: string): boolean {
+function returnsRows(sql: string): boolean {
+    if (/\breturning\b|\boutput\s+(inserted|deleted)\b/i.test(sql)) return true
+
     const statement = sql.replace(/^(\s|\(|--.*(\n|$)|\/\*[\s\S]*?\*\/)+/, "")
     if (/^with\b/i.test(statement)) {
         return !/\b(insert|update|delete|merge)\b/i.test(statement)
@@ -67,7 +69,7 @@ function recordStatement(recorded: RecordedMigrationSql, query: string): void {
         recorded.reproducible = false
     }
     if (!sql || TRANSACTION_CONTROL.test(sql)) return
-    if (isReadStatement(sql)) recorded.reproducible = false
+    if (returnsRows(sql)) recorded.reproducible = false
     recorded.statements.push(sql)
 }
 
@@ -167,17 +169,25 @@ function restoreProperty(
  *
  * @param queryRunner
  * @param recorded
+ * @param inTransaction whether the migration is executed in a transaction
  */
 export function createRecordingQueryRunner(
     queryRunner: QueryRunner,
     recorded: RecordedMigrationSql,
+    inTransaction: boolean,
 ): QueryRunner {
     const rejectConnection = () => {
         throw new TypeORMError(
             `The migration uses a database connection other than its query runner.`,
         )
     }
-    const skip = () => Promise.resolve()
+    let transactionDepth = inTransaction ? 1 : 0
+    const startTransaction = async () => {
+        transactionDepth++
+    }
+    const endTransaction = async () => {
+        transactionDepth--
+    }
 
     const dataSource: DataSource = Object.create(queryRunner.dataSource, {
         createQueryRunner: { value: rejectConnection },
@@ -197,10 +207,11 @@ export function createRecordingQueryRunner(
         sqlMemoryMode: { value: false, writable: true },
         connect: { value: async () => rejectConnection() },
         stream: { value: async () => rejectConnection() },
-        startTransaction: { value: skip },
-        commitTransaction: { value: skip },
-        rollbackTransaction: { value: skip },
-        release: { value: skip },
+        isTransactionActive: { get: () => transactionDepth > 0 },
+        startTransaction: { value: startTransaction },
+        commitTransaction: { value: endTransaction },
+        rollbackTransaction: { value: endTransaction },
+        release: { value: async () => {} },
         query: {
             value: async (
                 sql: string,

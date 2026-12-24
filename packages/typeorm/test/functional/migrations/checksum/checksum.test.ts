@@ -501,6 +501,66 @@ describe("migrations > checksum and executedAt metadata", () => {
             }),
         ))
 
+    it("does not store a checksum when a write returns rows", () =>
+        Promise.all(
+            dataSources
+                .filter(
+                    (dataSource) =>
+                        dataSource.driver.isReturningSqlSupported("insert") &&
+                        dataSource.options.type !== "mssql",
+                )
+                .map(async (dataSource) => {
+                    await runAndVerify(
+                        dataSource,
+                        createMigration(async (queryRunner) => {
+                            const rows = await queryRunner.query(
+                                "INSERT INTO issue3375_post(id) VALUES ('1') RETURNING id",
+                            )
+                            if (rows.length > 0) {
+                                await insertPost("2")(queryRunner)
+                            }
+                        }),
+                    )
+                    const stored = await getStoredMigration(dataSource)
+                    expect(stored.checksum).to.equal(undefined)
+                }),
+        ))
+
+    for (const transaction of ["all", "each", "none"] as const) {
+        it(`verifies with the transaction state of mode "${transaction}"`, () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const states: boolean[][] = []
+                    const migration = createMigration(async (queryRunner) => {
+                        const before = queryRunner.isTransactionActive
+                        await queryRunner.startTransaction()
+                        const during = queryRunner.isTransactionActive
+                        await queryRunner.commitTransaction()
+                        states.push([
+                            before,
+                            during,
+                            queryRunner.isTransactionActive,
+                        ])
+                        await insertPost(String(before))(queryRunner)
+                    })
+                    await dataSource.runMigrations({ transaction: "none" })
+                    setMigrations(dataSource, [
+                        new CreatePost1730000000001(),
+                        migration,
+                    ])
+                    await dataSource.runMigrations({ transaction })
+                    setChecksumCheck(dataSource, true)
+                    await dataSource.runMigrations({ transaction })
+
+                    const active = transaction !== "none"
+                    expect(states).to.deep.equal([
+                        [active, true, active],
+                        [active, true, active],
+                    ])
+                }),
+            ))
+    }
+
     it("rejects an executed migration that was renamed", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
@@ -536,4 +596,43 @@ describe("migrations > checksum and executedAt metadata", () => {
             )
         }
     })
+})
+
+describe("migrations > custom metadata on MongoDB", () => {
+    let dataSources: DataSource[]
+
+    before(async () => {
+        dataSources = await createTestingConnections({
+            enabledDrivers: ["mongodb"],
+            dropSchema: true,
+            driverSpecific: {
+                migrationsExtraColumns: [
+                    { name: "executedBy", type: "varchar" },
+                ],
+            },
+        })
+    })
+    after(() => closeTestingConnections(dataSources))
+
+    it("returns the stored metadata without a checksum", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const migration: MigrationInterface = {
+                    name: "Custom1730000000002",
+                    migrationMetadata: { executedBy: "ci-bot" },
+                    up: async () => {},
+                    down: async () => {},
+                }
+                Object.assign(dataSource, { migrations: [migration] })
+                await dataSource.runMigrations({ transaction: "none" })
+
+                const [stored] = await new MigrationExecutor(
+                    dataSource,
+                ).getExecutedMigrations()
+                expect(stored.name).to.equal("Custom1730000000002")
+                expect(stored.metadata).to.deep.equal({ executedBy: "ci-bot" })
+                expect(stored.executedAt).to.be.a("number")
+                expect(stored.checksum).to.equal(null)
+            }),
+        ))
 })

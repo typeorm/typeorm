@@ -588,10 +588,14 @@ export class MigrationExecutor {
     ): Promise<Migration[]> {
         if (this.dataSource.driver.options.type === "mongodb") {
             const mongoRunner = queryRunner as MongoQueryRunner
-            return mongoRunner
+            const documents = await mongoRunner
                 .cursor(this.migrationsTableName, {})
                 .sort({ _id: -1 })
                 .toArray()
+            return documents.map((document) => ({
+                ...document,
+                metadata: this.getMigrationMetadata(document),
+            }))
         } else {
             const migrationsRaw: ObjectLiteral[] = await this.dataSource.manager
                 .createQueryBuilder(queryRunner)
@@ -619,15 +623,7 @@ export class MigrationExecutor {
                         : undefined,
                     checksumRaw != null ? String(checksumRaw) : undefined,
                 )
-                const extraColumns = this.getMigrationsExtraColumns()
-                if (extraColumns.length > 0) {
-                    migration.metadata = Object.fromEntries(
-                        extraColumns.map(({ name }) => [
-                            name,
-                            this.getRawMigrationValue(migrationRaw, name),
-                        ]),
-                    )
-                }
+                migration.metadata = this.getMigrationMetadata(migrationRaw)
                 return migration
             })
         }
@@ -890,7 +886,12 @@ export class MigrationExecutor {
             }
             try {
                 await source.instance!.up(
-                    createRecordingQueryRunner(queryRunner, recorded),
+                    createRecordingQueryRunner(
+                        queryRunner,
+                        recorded,
+                        source.instance!.transaction ??
+                            this.transaction !== "none",
+                    ),
                 )
             } catch (error) {
                 // A migration that now reads from the database has changed,
@@ -948,6 +949,20 @@ export class MigrationExecutor {
                 isNullable: true,
             })),
         ]
+    }
+
+    protected getMigrationMetadata(
+        migrationRaw: ObjectLiteral,
+    ): Record<string, unknown> | undefined {
+        const extraColumns = this.getMigrationsExtraColumns()
+        if (extraColumns.length === 0) return undefined
+
+        return Object.fromEntries(
+            extraColumns.map(({ name }) => [
+                name,
+                this.getRawMigrationValue(migrationRaw, name),
+            ]),
+        )
     }
 
     protected getRawMigrationValue(

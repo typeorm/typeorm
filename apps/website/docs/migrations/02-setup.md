@@ -87,7 +87,7 @@ The checksum covers the text of the SQL statements. It does not cover the values
 Some migrations have no checksum and are not checked:
 
 - migrations executed before checksums were introduced, and [faked](./08-faking.md) migrations
-- migrations that read from the database, because their SQL can depend on the result. This includes `SELECT` queries and query runner methods that load the current schema, such as `addColumn()` or `dropColumn()` with a table name
+- migrations that read from the database, because their SQL can depend on the result. This includes `SELECT` queries, writes with a `RETURNING` or `OUTPUT` clause, and query runner methods that load the current schema, such as `addColumn()` or `dropColumn()` with a table name
 - all migrations on MongoDB and Spanner
 
 :::caution
