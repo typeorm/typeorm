@@ -836,7 +836,9 @@ export class MysqlDriver implements Driver {
                 typeof defaultValue === "string") &&
             defaultValue !== undefined
         ) {
-            return `'${String(defaultValue).replaceAll("'", "''")}'`
+            return `'${String(defaultValue)
+                .replaceAll("\\", "\\\\")
+                .replaceAll("'", "''")}'`
         }
 
         if (columnMetadata.type === "set" && defaultValue !== undefined) {

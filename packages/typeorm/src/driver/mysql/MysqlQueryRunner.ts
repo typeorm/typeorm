@@ -2964,7 +2964,11 @@ export class MysqlQueryRunner extends BaseQueryRunner implements QueryRunner {
                                 // already SQL expressions, so doubling those quotes would terminate the literal.
                                 tableColumn.default = `'${String(dbColumn["COLUMN_DEFAULT"])}'`
                             } else {
-                                tableColumn.default = `'${String(dbColumn["COLUMN_DEFAULT"]).replaceAll("'", "''")}'`
+                                tableColumn.default = `'${String(
+                                    dbColumn["COLUMN_DEFAULT"],
+                                )
+                                    .replaceAll("\\", "\\\\")
+                                    .replaceAll("'", "''")}'`
                             }
 
                             if (dbColumn["EXTRA"].indexOf("on update") !== -1) {

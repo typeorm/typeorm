@@ -740,7 +740,9 @@ export class AuroraMysqlDriver implements Driver {
                 columnMetadata.type === "simple-enum") &&
             defaultValue !== undefined
         ) {
-            return `'${String(defaultValue).replaceAll("'", "''")}'`
+            return `'${String(defaultValue)
+                .replaceAll("\\", "\\\\")
+                .replaceAll("'", "''")}'`
         }
 
         if (columnMetadata.type === "set" && defaultValue !== undefined) {
@@ -756,7 +758,9 @@ export class AuroraMysqlDriver implements Driver {
         }
 
         if (typeof defaultValue === "string") {
-            return `'${String(defaultValue).replaceAll("'", "''")}'`
+            return `'${String(defaultValue)
+                .replaceAll("\\", "\\\\")
+                .replaceAll("'", "''")}'`
         }
 
         if (defaultValue === undefined) {

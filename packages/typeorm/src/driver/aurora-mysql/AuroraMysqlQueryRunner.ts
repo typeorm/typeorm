@@ -2374,7 +2374,9 @@ export class AuroraMysqlQueryRunner
                         tableColumn.default =
                             dbColumn["COLUMN_DEFAULT"] === "CURRENT_TIMESTAMP"
                                 ? dbColumn["COLUMN_DEFAULT"]
-                                : `'${String(dbColumn["COLUMN_DEFAULT"]).replaceAll("'", "''")}'`
+                                : `'${String(dbColumn["COLUMN_DEFAULT"])
+                                      .replaceAll("\\", "\\\\")
+                                      .replaceAll("'", "''")}'`
                     }
 
                     if (dbColumn["EXTRA"].indexOf("on update") !== -1) {
