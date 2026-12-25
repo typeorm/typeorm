@@ -2957,6 +2957,12 @@ export class MysqlQueryRunner extends BaseQueryRunner implements QueryRunner {
                                 // MariaDB started adding quotes to literals in COLUMN_DEFAULT since version 10.2.7
                                 // See https://mariadb.com/kb/en/library/information-schema-columns-table/
                                 tableColumn.default = dbColumn["COLUMN_DEFAULT"]
+                            } else if (
+                                dbColumn["EXTRA"].includes("DEFAULT_GENERATED")
+                            ) {
+                                // MySQL 8 expression defaults can contain backslash-escaped quotes. They are
+                                // already SQL expressions, so doubling those quotes would terminate the literal.
+                                tableColumn.default = `'${String(dbColumn["COLUMN_DEFAULT"])}'`
                             } else {
                                 tableColumn.default = `'${String(dbColumn["COLUMN_DEFAULT"]).replaceAll("'", "''")}'`
                             }
