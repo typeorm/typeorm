@@ -609,7 +609,7 @@ export class RawSqlResultsToEntityTransformer {
 
                             return OrmUtils.mergeDeep(
                                 idMap,
-                                column.createValueMap(value),
+                                this.createRelationIdMap(column, value),
                             )
                         }
                         if (
@@ -625,7 +625,10 @@ export class RawSqlResultsToEntityTransformer {
 
                         return OrmUtils.mergeDeep(
                             idMap,
-                            column.referencedColumn!.createValueMap(value),
+                            this.createRelationIdMap(
+                                column.referencedColumn!,
+                                value,
+                            ),
                         )
                     }, {} as ObjectLiteral)
 
@@ -661,6 +664,20 @@ export class RawSqlResultsToEntityTransformer {
                 }, {})
             },
         )
+    }
+
+    /**
+     * Creates an id map from an already hydrated relation id. ColumnMetadata.createValueMap
+     * converts generated bigint values to strings, which would undo the column's transformer,
+     * so the transformed value is put back.
+     *
+     * @param column
+     * @param value
+     */
+    private createRelationIdMap(column: ColumnMetadata, value: any) {
+        const idMap = column.createValueMap(value)
+        if (column.transformer) column.setEntityValue(idMap, value)
+        return idMap
     }
 
     /**
