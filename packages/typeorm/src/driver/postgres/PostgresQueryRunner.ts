@@ -217,8 +217,22 @@ export class PostgresQueryRunner
                 `RELEASE SAVEPOINT typeorm_${this.transactionDepth - 1}`,
             )
         } else {
-            await this.query("COMMIT")
+            let commitCommand: string | undefined
+            await this.executeQuery("COMMIT", undefined, false, (raw) => {
+                commitCommand = raw?.command
+            })
             this.isTransactionActive = false
+            if (commitCommand === "ROLLBACK") {
+                this.transactionDepth -= 1
+                await this.broadcaster.broadcast("AfterTransactionRollback")
+                throw new QueryFailedError(
+                    "COMMIT",
+                    undefined,
+                    new Error(
+                        "Transaction was rolled back instead of committed.",
+                    ),
+                )
+            }
         }
         this.transactionDepth -= 1
 
@@ -259,6 +273,15 @@ export class PostgresQueryRunner
         parameters?: any[] | ObjectLiteral,
         useStructuredResult: boolean = false,
     ): Promise<any> {
+        return this.executeQuery(query, parameters, useStructuredResult)
+    }
+
+    private async executeQuery(
+        query: string,
+        parameters?: any[] | ObjectLiteral,
+        useStructuredResult: boolean = false,
+        onRawResult?: (raw: any) => void,
+    ): Promise<any> {
         if (this.isReleased) throw new QueryRunnerAlreadyReleasedError()
         if (parameters && !Array.isArray(parameters))
             throw new NamedPlaceholdersNotSupportedError()
@@ -273,6 +296,7 @@ export class PostgresQueryRunner
         try {
             const queryStartTime = DateUtils.performanceNow()
             const raw = await databaseConnection.query(query, parameters)
+            onRawResult?.(raw)
             // log slow queries if maxQueryExecution time is set
             const maxQueryExecutionTime =
                 this.driver.options.maxQueryExecutionTime
