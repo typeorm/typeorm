@@ -2944,8 +2944,15 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             // however not in the case when nothing (even partial) was selected from this target (for example joins without selection)
             return []
 
+        const distinctKeyColumns =
+            metadata.primaryColumns.length > 0
+                ? metadata.primaryColumns
+                : aliasName === this.expressionMap.mainAlias?.name
+                  ? (this.getJoinedPaginationKeyColumns(metadata, aliasName) ??
+                    [])
+                  : []
         const nonSelectedPrimaryColumns = this.expressionMap.queryEntity
-            ? metadata.primaryColumns.filter(
+            ? distinctKeyColumns.filter(
                   (primaryColumn) => columns.indexOf(primaryColumn) === -1,
               )
             : []
@@ -3063,11 +3070,160 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         )
     }
 
-    private computeCountExpression() {
-        const mainAlias = this.expressionMap.mainAlias!.name // todo: will this work with "fromTableName"?
-        const metadata = this.expressionMap.mainAlias!.metadata
+    private static readonly POSTGRES_UNCOMPARABLE_TYPES = new Set([
+        "json",
+        "xml",
+        "point",
+        "line",
+        "lseg",
+        "box",
+        "path",
+        "polygon",
+        "circle",
+    ])
 
-        const primaryColumns = metadata.primaryColumns
+    private static readonly ORACLE_UNCOMPARABLE_TYPES = new Set([
+        "clob",
+        "nclob",
+        "blob",
+        "bfile",
+        "long",
+        "long raw",
+        "json",
+    ])
+
+    private static readonly MSSQL_UNCOMPARABLE_TYPES = new Set([
+        "text",
+        "ntext",
+        "image",
+    ])
+
+    private isDistinctComparableColumn(column: ColumnMetadata): boolean {
+        if (!column.isSelect || column.isVirtual || column.isVirtualProperty) {
+            return false
+        }
+        if (this.dataSource.driver.spatialTypes.includes(column.type)) {
+            return false
+        }
+        const type =
+            typeof column.type === "string" ? column.type.toLowerCase() : ""
+        if (
+            (DriverUtils.isPostgresFamily(this.dataSource.driver) ||
+                this.dataSource.driver.options.type === "cockroachdb") &&
+            SelectQueryBuilder.POSTGRES_UNCOMPARABLE_TYPES.has(type)
+        ) {
+            return false
+        }
+        if (
+            this.dataSource.driver.options.type === "oracle" &&
+            SelectQueryBuilder.ORACLE_UNCOMPARABLE_TYPES.has(type)
+        ) {
+            return false
+        }
+        if (
+            this.dataSource.driver.options.type === "mssql" &&
+            SelectQueryBuilder.MSSQL_UNCOMPARABLE_TYPES.has(type)
+        ) {
+            return false
+        }
+        return true
+    }
+
+    private areColumnsGrouped(
+        aliasName: string,
+        columns: ColumnMetadata[],
+    ): boolean {
+        if (this.expressionMap.groupBys.length === 0) return false
+        const groupedTokens = new Set<string>()
+        for (const groupBy of this.expressionMap.groupBys) {
+            const normalized =
+                this.replacePropertyNamesForTheWholeQuery(groupBy)
+            for (const part of normalized.split(",")) {
+                const trimmed = part.trim()
+                if (trimmed) groupedTokens.add(trimmed)
+            }
+        }
+        return columns.every((column) => {
+            const escaped = `${this.escape(aliasName)}.${this.escape(column.databaseName)}`
+            const unescapedDb = `${aliasName}.${column.databaseName}`
+            const unescapedProp = `${aliasName}.${column.propertyPath}`
+            return (
+                groupedTokens.has(escaped) ||
+                groupedTokens.has(unescapedDb) ||
+                groupedTokens.has(unescapedProp)
+            )
+        })
+    }
+
+    /**
+     * Resolves the key columns used to paginate a joined query. Returns `undefined`
+     * when joined distinct-key pagination should not run (no skip/take or joins, or
+     * a primary-keyless view grouped at a coarser granularity than its key columns).
+     *
+     * @param metadata
+     * @param aliasName
+     */
+    private getJoinedPaginationKeyColumns(
+        metadata: EntityMetadata,
+        aliasName: string,
+    ): ColumnMetadata[] | undefined {
+        if (!(
+            (Boolean(this.expressionMap.skip) ||
+                Boolean(this.expressionMap.take)) &&
+            this.expressionMap.joinAttributes.length > 0
+        )) {
+            return undefined
+        }
+
+        if (
+            metadata.primaryColumns.length > 0 ||
+            metadata.tableType !== "view"
+        ) {
+            return metadata.primaryColumns
+        }
+
+        const keyColumns = this.getDistinctKeyColumns(metadata)
+        if (this.expressionMap.groupBys.length === 0) {
+            return keyColumns
+        }
+
+        return keyColumns.length > 0 &&
+            this.areColumnsGrouped(aliasName, keyColumns)
+            ? keyColumns
+            : undefined
+    }
+
+    /**
+     * Returns columns used to uniquely identify rows in distinct pagination
+     * and count queries. View entities without `@PrimaryColumn()` fall back to
+     * their comparable physical columns, matching `RawSqlResultsToEntityTransformer`.
+     *
+     * @param metadata The entity metadata of the main query alias.
+     * @returns Columns that uniquely identify each row, or an empty array if none exist.
+     */
+    private getDistinctKeyColumns(metadata: EntityMetadata): ColumnMetadata[] {
+        if (metadata.primaryColumns.length > 0) {
+            return metadata.primaryColumns
+        }
+        if (metadata.tableType === "view") {
+            return metadata.columns.filter((column) =>
+                this.isDistinctComparableColumn(column),
+            )
+        }
+        return []
+    }
+
+    private resolveCountColumns(
+        mainAlias: string,
+        metadata: EntityMetadata,
+    ): {
+        columns: string[]
+        columnMetadatas?: ColumnMetadata[]
+        isViewFallback: boolean
+    } {
+        const isViewFallback =
+            metadata.primaryColumns.length === 0 &&
+            metadata.tableType === "view"
         const selectedColumns: string[] = []
 
         if (this.findOptions.select) {
@@ -3075,7 +3231,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         }
 
         if (selectedColumns.length > 0) {
-            return this.computeDistinctCountExpression(selectedColumns)
+            return { columns: selectedColumns, isViewFallback }
         }
 
         // If we aren't doing anything that will create a join, we can use a simpler `COUNT` instead
@@ -3084,15 +3240,39 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             this.expressionMap.joinAttributes.length === 0 &&
             this.expressionMap.relationIdAttributes.length === 0
         ) {
-            return "COUNT(1)"
+            return { columns: [], isViewFallback }
         }
 
-        // For everything else, we'll need to do some hackery to get the correct count values.
-        return this.computeDistinctCountExpression(
-            primaryColumns.map(
+        const keyColumns = this.getDistinctKeyColumns(metadata)
+        if (keyColumns.length === 0) {
+            return { columns: [], isViewFallback }
+        }
+
+        return {
+            columns: keyColumns.map(
                 (column) =>
                     `${this.escape(mainAlias)}.${this.escape(column.databaseName)}`,
             ),
+            columnMetadatas: keyColumns,
+            isViewFallback,
+        }
+    }
+
+    private computeCountExpression() {
+        const mainAlias = this.expressionMap.mainAlias!.name // todo: will this work with "fromTableName"?
+        const metadata = this.expressionMap.mainAlias!.metadata
+
+        const { columns, columnMetadatas, isViewFallback } =
+            this.resolveCountColumns(mainAlias, metadata)
+
+        if (columns.length === 0) {
+            return "COUNT(1)"
+        }
+
+        return this.computeDistinctCountExpression(
+            columns,
+            isViewFallback,
+            columnMetadatas,
         )
     }
 
@@ -3124,31 +3304,84 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         return Array.from(selectedColumns)
     }
 
-    private computeDistinctCountExpression(columns: string[]): string {
+    private wrapNullSafeDistinctColumn(
+        column: string,
+        columnMetadata?: ColumnMetadata,
+    ): string {
+        const driver = this.dataSource.driver
+        if (driver.options.type === "spanner") {
+            return `CASE WHEN ${column} IS NULL THEN '0' ELSE CONCAT('1:', REPLACE(REPLACE(CAST(${column} AS STRING), '~', '~t'), '|', '~p')) END`
+        }
+        if (DriverUtils.isMySQLFamily(driver)) {
+            // MySQL/MariaDB pass separate args to COUNT(DISTINCT ...), so no delimiter concatenation occurs.
+            return `CASE WHEN ${column} IS NULL THEN '0' ELSE CONCAT('1:', ${column}) END`
+        }
+        if (driver.options.type === "mssql") {
+            const type =
+                typeof columnMetadata?.type === "string"
+                    ? columnMetadata.type.toLowerCase()
+                    : ""
+            let stringExpr: string
+            if (type === "datetimeoffset") {
+                stringExpr = `CONVERT(NVARCHAR(50), ${column}, 127)`
+            } else if (
+                type === "datetime" ||
+                type === "datetime2" ||
+                type === "smalldatetime" ||
+                type === "date" ||
+                type === "time"
+            ) {
+                stringExpr = `CONVERT(NVARCHAR(40), ${column}, 121)`
+            } else {
+                stringExpr = `CONVERT(NVARCHAR(MAX), ${column})`
+            }
+            return `CASE WHEN ${column} IS NULL THEN '0' ELSE CONCAT('1:', REPLACE(REPLACE(${stringExpr}, '~', '~t'), '|', '~p')) END`
+        }
+        return `CASE WHEN ${column} IS NULL THEN '0' ELSE '1:' || REPLACE(REPLACE(${column}, '~', '~t'), '|', '~p') END`
+    }
+
+    private computeDistinctCountExpression(
+        columns: string[],
+        preserveNulls: boolean = false,
+        columnMetadatas?: ColumnMetadata[],
+    ): string {
         if (
             this.dataSource.driver.options.type === "cockroachdb" ||
             DriverUtils.isPostgresFamily(this.dataSource.driver)
         ) {
             // Postgres and CockroachDB can pass multiple parameters to the `DISTINCT` function
             // https://www.postgresql.org/docs/9.5/sql-select.html#SQL-DISTINCT
-            return "COUNT(DISTINCT(" + columns.join(", ") + "))"
+            const distinctColumns = preserveNulls
+                ? columns.flatMap((column) => [`(${column} IS NULL)`, column])
+                : columns
+            return "COUNT(DISTINCT(" + distinctColumns.join(", ") + "))"
         }
+
+        const distinctColumns = preserveNulls
+            ? columns.map((column, index) =>
+                  this.wrapNullSafeDistinctColumn(
+                      column,
+                      columnMetadatas?.[index],
+                  ),
+              )
+            : columns
 
         if (DriverUtils.isMySQLFamily(this.dataSource.driver)) {
             // MySQL & MariaDB can pass multiple parameters to the `DISTINCT` language construct
             // https://mariadb.com/kb/en/count-distinct/
-            return "COUNT(DISTINCT " + columns.join(", ") + ")"
+            return "COUNT(DISTINCT " + distinctColumns.join(", ") + ")"
         }
+
+        const separator = preserveNulls ? "|" : "|;|"
 
         if (this.dataSource.driver.options.type === "mssql") {
             // SQL Server has gotta be different from everyone else.  They don't support
             // distinct counting multiple columns & they don't have the same operator
             // characteristic for concatenating, so we gotta use the `CONCAT` function.
             // However, If it's exactly 1 column we can omit the `CONCAT` for better performance.
+            const columnsExpression = distinctColumns.join(`, '${separator}', `)
 
-            const columnsExpression = columns.join(", '|;|', ")
-
-            if (columns.length === 1) {
+            if (distinctColumns.length === 1) {
                 return `COUNT(DISTINCT(${columnsExpression}))`
             }
 
@@ -3158,15 +3391,14 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         if (this.dataSource.driver.options.type === "spanner") {
             // spanner also has gotta be different from everyone else.
             // they do not support concatenation of different column types without casting them to string
-
-            if (columns.length === 1) {
-                return `COUNT(DISTINCT(${columns[0]}))`
+            if (distinctColumns.length === 1) {
+                return `COUNT(DISTINCT(${distinctColumns[0]}))`
             }
 
-            const columnsExpression = columns
-                .map((column) => `CAST(${column} AS STRING)`)
-                .join(", '|;|', ")
-            return `COUNT(DISTINCT(CONCAT(${columnsExpression})))`
+            const mappedColumns = preserveNulls
+                ? distinctColumns
+                : distinctColumns.map((column) => `CAST(${column} AS STRING)`)
+            return `COUNT(DISTINCT(CONCAT(${mappedColumns.join(`, '${separator}', `)})))`
         }
 
         // If all else fails, fall back to a `COUNT` and `DISTINCT` across all the primary columns concatenated.
@@ -3175,13 +3407,65 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
 
         // Please note, if there is only one primary column that the concatenation does not occur in this
         // query and the query is a standard `COUNT DISTINCT` in that case.
-
-        return `COUNT(DISTINCT(` + columns.join(" || '|;|' || ") + "))"
+        return (
+            `COUNT(DISTINCT(` +
+            distinctColumns.join(` || '${separator}' || `) +
+            "))"
+        )
     }
 
     protected async executeCountQuery(
         queryRunner: QueryRunner,
     ): Promise<number> {
+        const mainAlias = this.expressionMap.mainAlias!.name
+        const metadata = this.expressionMap.mainAlias!.metadata
+        const { columns, isViewFallback } = this.resolveCountColumns(
+            mainAlias,
+            metadata,
+        )
+
+        if (
+            isViewFallback &&
+            columns.length > 0 &&
+            this.expressionMap.commonTableExpressions.length === 0
+        ) {
+            const distinctQuery = this.clone()
+                .orderBy()
+                .groupBy()
+                .offset(undefined)
+                .limit(undefined)
+                .skip(undefined)
+                .take(undefined)
+                .distinct(true)
+                .distinctOn([])
+                .setOption("disable-global-order")
+                .timeTravelQuery(false)
+            distinctQuery.select(columns[0], "c0")
+            for (let i = 1; i < columns.length; i++) {
+                distinctQuery.addSelect(columns[i], `c${i}`)
+            }
+
+            const results = await new SelectQueryBuilder(
+                this.dataSource,
+                queryRunner,
+            )
+                .select("COUNT(*)", "cnt")
+                .from(`(${distinctQuery.getQuery()})`, "distinctAlias")
+                .timeTravelQuery(this.expressionMap.timeTravel)
+                .cache(
+                    this.expressionMap.cache && this.expressionMap.cacheId
+                        ? `${this.expressionMap.cacheId}-count`
+                        : this.expressionMap.cache,
+                    this.expressionMap.cacheDuration,
+                )
+                .setParameters(this.getParameters())
+                .loadRawResults(queryRunner)
+
+            if (!results?.[0]?.["cnt"]) return 0
+
+            return parseInt(results[0]["cnt"])
+        }
+
         const countSql = this.computeCountExpression()
 
         const results = await this.clone()
@@ -3503,48 +3787,54 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         let rawResults: any[],
             entities: any[] = []
 
+        const metadata = this.expressionMap.mainAlias.metadata
+        const mainAliasName = this.expressionMap.mainAlias.name
+        const keyColumns = this.getJoinedPaginationKeyColumns(
+            metadata,
+            mainAliasName,
+        )
+
         // for pagination enabled (e.g. skip and take) its much more complicated - its a special process
         // where we make two queries to find the data we need
         // first query find ids in skip and take range
         // and second query loads the actual data in given ids range
-        if (
-            (this.expressionMap.skip || this.expressionMap.take) &&
-            this.expressionMap.joinAttributes.length > 0
-        ) {
+        if (keyColumns !== undefined) {
             // we are skipping order by here because its not working in subqueries anyway
             // to make order by working we need to apply it on a distinct query
             const [selects, orderBys] =
                 this.createOrderByCombinedWithSelectExpression("distinctAlias")
-            const metadata = this.expressionMap.mainAlias.metadata
-            const mainAliasName = this.expressionMap.mainAlias.name
 
-            const querySelects = metadata.primaryColumns.map(
-                (primaryColumn) => {
-                    const distinctAlias = this.escape("distinctAlias")
-                    const columnAlias = this.escape(
-                        DriverUtils.buildAlias(
-                            this.dataSource.driver,
-                            undefined,
-                            mainAliasName,
-                            primaryColumn.databaseName,
-                        ),
-                    )
-                    if (!orderBys[columnAlias])
-                        // make sure we aren't overriding user-defined order in inverse direction
-                        orderBys[columnAlias] = "ASC"
+            if (keyColumns.length === 0) {
+                throw new TypeORMError(
+                    `Cannot paginate query with joins on "${metadata.name}" because it has no primary or selectable columns.`,
+                )
+            }
 
-                    const alias = DriverUtils.buildAlias(
+            const querySelects = keyColumns.map((keyColumn) => {
+                const distinctAlias = this.escape("distinctAlias")
+                const columnAlias = this.escape(
+                    DriverUtils.buildAlias(
                         this.dataSource.driver,
                         undefined,
-                        "ids_" + mainAliasName,
-                        primaryColumn.databaseName,
-                    )
+                        mainAliasName,
+                        keyColumn.databaseName,
+                    ),
+                )
+                if (!orderBys[columnAlias])
+                    // make sure we aren't overriding user-defined order in inverse direction
+                    orderBys[columnAlias] = "ASC"
 
-                    return `${distinctAlias}.${columnAlias} AS ${this.escape(
-                        alias,
-                    )}`
-                },
-            )
+                const alias = DriverUtils.buildAlias(
+                    this.dataSource.driver,
+                    undefined,
+                    "ids_" + mainAliasName,
+                    keyColumn.databaseName,
+                )
+
+                return `${distinctAlias}.${columnAlias} AS ${this.escape(
+                    alias,
+                )}`
+            })
 
             const originalQuery = this.clone()
 
@@ -3581,22 +3871,25 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             if (rawResults.length > 0) {
                 let condition: string
                 const parameters: ObjectLiteral = {}
-                if (metadata.hasMultiplePrimaryKeys) {
+                if (keyColumns.length > 1) {
                     condition = rawResults
                         .map((result, index) => {
-                            return metadata.primaryColumns
-                                .map((primaryColumn) => {
-                                    const paramKey = `orm_distinct_ids_${index}_${primaryColumn.databaseName}`
+                            return keyColumns
+                                .map((keyColumn) => {
+                                    const paramKey = `orm_distinct_ids_${index}_${keyColumn.databaseName}`
                                     const paramKeyResult =
                                         DriverUtils.buildAlias(
                                             this.dataSource.driver,
                                             undefined,
                                             "ids_" + mainAliasName,
-                                            primaryColumn.databaseName,
+                                            keyColumn.databaseName,
                                         )
-                                    parameters[paramKey] =
-                                        result[paramKeyResult]
-                                    return `${mainAliasName}.${primaryColumn.propertyPath}=:${paramKey}`
+                                    const value = result[paramKeyResult]
+                                    if (value === null || value === undefined) {
+                                        return `${mainAliasName}.${keyColumn.propertyPath} IS NULL`
+                                    }
+                                    parameters[paramKey] = value
+                                    return `${mainAliasName}.${keyColumn.propertyPath}=:${paramKey}`
                                 })
                                 .join(" AND ")
                         })
@@ -3606,25 +3899,34 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                         this.dataSource.driver,
                         undefined,
                         "ids_" + mainAliasName,
-                        metadata.primaryColumns[0].databaseName,
+                        keyColumns[0].databaseName,
                     )
 
-                    const ids = rawResults.map((result) => result[alias])
-                    const areAllNumbers = ids.every(
-                        (id: any) => typeof id === "number",
+                    const ids = rawResults.map(
+                        (result): unknown => result[alias],
                     )
-                    if (areAllNumbers) {
-                        // fixes #190. if all numbers then its safe to perform query without parameter
-                        condition = `${mainAliasName}.${
-                            metadata.primaryColumns[0].propertyPath
-                        } IN (${ids.join(", ")})`
+                    const hasNull = ids.some(
+                        (id: unknown) => id === null || id === undefined,
+                    )
+                    const nonNullIds = ids.filter(
+                        (id: unknown) => id !== null && id !== undefined,
+                    )
+                    const colPath = `${mainAliasName}.${keyColumns[0].propertyPath}`
+                    if (nonNullIds.length === 0) {
+                        condition = `${colPath} IS NULL`
                     } else {
-                        parameters["orm_distinct_ids"] = ids
-                        condition =
-                            mainAliasName +
-                            "." +
-                            metadata.primaryColumns[0].propertyPath +
-                            " IN (:...orm_distinct_ids)"
+                        const areAllNumbers = nonNullIds.every(
+                            (id: unknown) => typeof id === "number",
+                        )
+                        const inCondition = areAllNumbers
+                            ? `${colPath} IN (${nonNullIds.join(", ")})`
+                            : (() => {
+                                  parameters["orm_distinct_ids"] = nonNullIds
+                                  return `${colPath} IN (:...orm_distinct_ids)`
+                              })()
+                        condition = hasNull
+                            ? `${inCondition} OR ${colPath} IS NULL`
+                            : inCondition
                     }
                 }
                 rawResults = await this.clone()
@@ -3634,6 +3936,26 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                     .setParameters(parameters)
                     .loadRawResults(queryRunner)
             }
+        } else if (
+            (this.expressionMap.skip || this.expressionMap.take) &&
+            this.expressionMap.joinAttributes.length > 0
+        ) {
+            // When grouped at a coarser granularity than the entity keys, page
+            // the grouped query directly instead of wrapping by entity keys.
+            const pagedQuery = this.clone()
+            if (
+                pagedQuery.expressionMap.offset === undefined &&
+                this.expressionMap.skip !== undefined
+            ) {
+                pagedQuery.offset(this.expressionMap.skip)
+            }
+            if (
+                pagedQuery.expressionMap.limit === undefined &&
+                this.expressionMap.take !== undefined
+            ) {
+                pagedQuery.limit(this.expressionMap.take)
+            }
+            rawResults = await pagedQuery.loadRawResults(queryRunner)
         } else {
             rawResults = await this.loadRawResults(queryRunner)
         }
