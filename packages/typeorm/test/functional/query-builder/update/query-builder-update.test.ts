@@ -9,6 +9,7 @@ import type { DataSource } from "../../../../src/data-source/DataSource"
 import { User } from "./entity/User"
 import { LimitOnUpdateNotSupportedError } from "../../../../src/error/LimitOnUpdateNotSupportedError"
 import { Photo } from "./entity/Photo"
+import { VersionedPhoto } from "./entity/VersionedPhoto"
 import { UpdateValuesMissingError } from "../../../../src/error/UpdateValuesMissingError"
 import { EntityPropertyNotFoundError } from "../../../../src/error/EntityPropertyNotFoundError"
 import { DriverUtils } from "../../../../src/driver/DriverUtils"
@@ -179,6 +180,54 @@ describe("query builder > update", () => {
                         favorites: 1,
                         comments: 1,
                     },
+                })
+            }),
+        ))
+
+    // https://github.com/typeorm/typeorm/issues/13207
+    it("should skip undefined properties inside embeds", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const repository = dataSource.getRepository(Photo)
+                const { id } = await repository.save({
+                    url: "1.jpg",
+                    counters: { likes: 2, favorites: 3, comments: 4 },
+                })
+
+                await repository.update(id, {
+                    url: undefined,
+                    counters: { likes: 5, favorites: undefined },
+                })
+
+                const photo = await repository.findOneByOrFail({ id })
+                expect(photo).to.deep.equal({
+                    id,
+                    url: "1.jpg",
+                    counters: { likes: 5, favorites: 3, comments: 4 },
+                })
+            }),
+        ))
+
+    it("should increment the version when all values are undefined", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const repository = dataSource.getRepository(VersionedPhoto)
+                const { id } = await repository.save({
+                    url: "1.jpg",
+                    counters: { likes: 2, favorites: 3, comments: 4 },
+                })
+
+                await repository.update(id, { url: undefined })
+                await repository.update(id, {
+                    counters: { favorites: undefined },
+                })
+
+                const photo = await repository.findOneByOrFail({ id })
+                expect(photo).to.deep.equal({
+                    id,
+                    url: "1.jpg",
+                    counters: { likes: 2, favorites: 3, comments: 4 },
+                    version: 3,
                 })
             }),
         ))

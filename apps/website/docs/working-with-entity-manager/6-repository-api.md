@@ -134,6 +134,7 @@ await repository.insert([
 ```
 
 - `update` - Updates entities by entity id, ids or given conditions. Sets fields from supplied partial entity.
+  Except with MongoDB, properties set to `undefined` are skipped, including the ones inside embedded entities. To set a column to `NULL`, use `null`.
 
 ```typescript
 await repository.update({ age: 18 }, { category: "ADULT" })
