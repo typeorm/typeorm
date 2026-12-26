@@ -1975,6 +1975,12 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         this.expressionMap.queryEntity = false
         const [sql, parameters] = this.getQueryAndParameters()
         const queryRunner = this.obtainQueryRunner()
+        const releaseFn = () => {
+            if (queryRunner !== this.queryRunner)
+                // means we created our own query runner
+                return queryRunner.release()
+            return
+        }
         let transactionStartedByUs: boolean = false
         try {
             // start transaction if it was enabled
@@ -1986,13 +1992,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                 transactionStartedByUs = true
             }
 
-            const releaseFn = () => {
-                if (queryRunner !== this.queryRunner)
-                    // means we created our own query runner
-                    return queryRunner.release()
-                return
-            }
-            const results = queryRunner.stream(
+            const results = await queryRunner.stream(
                 sql,
                 parameters,
                 releaseFn,
@@ -2012,6 +2012,9 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                     await queryRunner.rollbackTransaction()
                 } catch (rollbackError) {}
             }
+            try {
+                await releaseFn()
+            } catch (releaseError) {}
             throw error
         }
     }
