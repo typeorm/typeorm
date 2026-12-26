@@ -20,9 +20,19 @@ export class SubjectChangedColumnsComputer {
      * @param subjects List of subjects for which to compute changed columns.
      */
     compute(subjects: Subject[]) {
+        const insertedSubjects = new Map<ObjectLiteral, Subject>()
+        subjects.forEach((subject) => {
+            if (
+                subject.mustBeInserted &&
+                subject.entity &&
+                !insertedSubjects.has(subject.entity)
+            )
+                insertedSubjects.set(subject.entity, subject)
+        })
+
         subjects.forEach((subject) => {
             this.computeDiffColumns(subject)
-            this.computeDiffRelationalColumns(subjects, subject)
+            this.computeDiffRelationalColumns(insertedSubjects, subject)
         })
     }
 
@@ -238,11 +248,11 @@ export class SubjectChangedColumnsComputer {
     /**
      * Difference columns of the owning one-to-one and many-to-one columns.
      *
-     * @param allSubjects List of all subjects in the current operation.
+     * @param insertedSubjects Insertable subjects keyed by entity reference.
      * @param subject Subject for which to compute differentiated relational columns.
      */
     protected computeDiffRelationalColumns(
-        allSubjects: Subject[],
+        insertedSubjects: Map<ObjectLiteral, Subject>,
         subject: Subject,
     ): void {
         // if there is no persisted entity then nothing to compute changed in it
@@ -292,10 +302,7 @@ export class SubjectChangedColumnsComputer {
 
             // if there is an inserted subject for the related entity of the persisted entity then use it as related entity
             // this code is used for related entities without ids to be properly inserted (and then updated if needed)
-            const valueSubject = allSubjects.find(
-                (subject) =>
-                    subject.mustBeInserted && subject.entity === relatedEntity,
-            )
+            const valueSubject = insertedSubjects.get(relatedEntity)
             if (valueSubject) relatedEntity = valueSubject
 
             // find if there is already a relation to be changed
