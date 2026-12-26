@@ -58,6 +58,29 @@ export interface BaseDataSourceOptions {
     readonly migrationsTransactionMode?: "all" | "none" | "each"
 
     /**
+     * Before running migrations, checks that the SQL of the executed migrations
+     * still matches the checksums stored in the migrations table.
+     * Migrations without a stored checksum are skipped. Defaults to false.
+     *
+     * The check calls `up()` of the executed migrations with a query runner that
+     * records SQL without sending it.
+     */
+    readonly migrationsChecksumCheck?: boolean
+
+    /**
+     * Extra columns created on the migrations table for custom metadata.
+     * Provide values per migration via `MigrationInterface.migrationMetadata`.
+     * Columns are always nullable so they can be added to an existing,
+     * populated migrations table; a migration without a value stores NULL.
+     * Reserved names (`id`, `timestamp`, `name`, `executedAt`, `checksum`) are ignored.
+     */
+    readonly migrationsExtraColumns?: {
+        name: string
+        type: string
+        length?: string
+    }[]
+
+    /**
      * Typeorm metadata table name, in case of different name from "typeorm_metadata".
      * Accepts single string name.
      */

@@ -69,6 +69,10 @@ Different RDBMS-es have their own specific options.
 
 - `migrationsTransactionMode` - Controls transaction mode when running [migrations](../migrations/01-why.md).
 
+- `migrationsChecksumCheck` - When `true`, checks that the SQL of executed migrations still matches the [checksums](../migrations/02-setup.md#migrationschecksumcheck) stored in the migrations table before running migrations, and throws if it does not. Default: `false`.
+
+- `migrationsExtraColumns` - Extra columns (`name`, `type`, optional `length`) to create on the migrations table for custom metadata. Columns are always nullable. Provide values via `MigrationInterface.migrationMetadata`, and read them from `Migration.metadata`.
+
 - `metadataTableName` - Name of the table in the database which is going to contain information about table metadata.
   By default, this table is called "typeorm_metadata".
 
