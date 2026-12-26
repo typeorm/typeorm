@@ -36,6 +36,7 @@ export class EntitySchemaTransformer {
      */
     transform(schemas: EntitySchema<any>[]): MetadataArgsStorage {
         const metadataArgsStorage = new MetadataArgsStorage()
+        const transformedOptions = new Set<EntitySchemaOptions<any>>()
 
         schemas.forEach((entitySchema) => {
             const options = entitySchema.options
@@ -77,7 +78,11 @@ export class EntitySchemaTransformer {
                 })
             }
 
-            this.transformColumnsRecursive(options, metadataArgsStorage)
+            this.transformColumnsRecursive(
+                options,
+                metadataArgsStorage,
+                transformedOptions,
+            )
         })
 
         return metadataArgsStorage
@@ -86,7 +91,12 @@ export class EntitySchemaTransformer {
     private transformColumnsRecursive(
         options: EntitySchemaOptions<any>,
         metadataArgsStorage: MetadataArgsStorage,
+        transformedOptions: Set<EntitySchemaOptions<any>>,
     ): void {
+        // the same embedded schema can be used several times, its args must be registered only once
+        if (transformedOptions.has(options)) return
+        transformedOptions.add(options)
+
         // add columns metadata args from the schema
         Object.keys(options.columns).forEach((columnName) => {
             const column = options.columns[columnName]!
@@ -390,6 +400,7 @@ export class EntitySchemaTransformer {
                 this.transformColumnsRecursive(
                     embeddedSchema,
                     metadataArgsStorage,
+                    transformedOptions,
                 )
             })
         }
