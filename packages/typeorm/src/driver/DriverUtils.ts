@@ -77,7 +77,11 @@ export class DriverUtils {
                 }
             }
 
-            return Object.assign({}, options, urlDriverOptions)
+            return Object.assign(
+                { username: "", password: "" },
+                options,
+                urlDriverOptions,
+            )
         }
         return Object.assign({}, options)
     }
@@ -112,7 +116,11 @@ export class DriverUtils {
                 }
             }
 
-            return Object.assign({}, options, urlDriverOptions)
+            return Object.assign(
+                { username: "", password: "" },
+                options,
+                urlDriverOptions,
+            )
         }
         return Object.assign({}, options)
     }
@@ -188,8 +196,8 @@ export class DriverUtils {
         return {
             type: type,
             host: host,
-            username: decodeURIComponent(username),
-            password: decodeURIComponent(password),
+            username,
+            password,
             port: port ? parseInt(port) : undefined,
             database: afterBase ?? undefined,
         }
@@ -252,8 +260,8 @@ export class DriverUtils {
             type: type,
             host: host,
             hostReplicaSet: hostReplicaSet,
-            username: decodeURIComponent(username),
-            password: decodeURIComponent(password),
+            username,
+            password,
             port: port ? parseInt(port) : undefined,
             database: afterBase ?? undefined,
         }
@@ -267,25 +275,30 @@ export class DriverUtils {
     }
 
     private static parseCredentials(base: string): {
-        username: string
-        password: string
+        username?: string
+        password?: string
         hostAndPort: string
     } {
         const lastAtSign = base.lastIndexOf("@")
         if (lastAtSign === -1) {
-            return { username: "", password: "", hostAndPort: base }
+            return { hostAndPort: base }
         }
 
         const hostAndPort = base.slice(lastAtSign + 1)
         const credentials = base.slice(0, lastAtSign)
         const colonIndex = credentials.indexOf(":")
+        const username =
+            colonIndex === -1 ? credentials : credentials.slice(0, colonIndex)
 
-        return colonIndex === -1
-            ? { username: credentials, password: "", hostAndPort }
-            : {
-                  username: credentials.slice(0, colonIndex),
-                  password: credentials.slice(colonIndex + 1),
-                  hostAndPort,
-              }
+        // credentials missing from the url stay undefined so that they do not
+        // replace the ones given as separate options
+        return {
+            username: username ? decodeURIComponent(username) : undefined,
+            password:
+                colonIndex === -1
+                    ? undefined
+                    : decodeURIComponent(credentials.slice(colonIndex + 1)),
+            hostAndPort,
+        }
     }
 }
