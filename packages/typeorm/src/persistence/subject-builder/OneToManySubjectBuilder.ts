@@ -105,6 +105,9 @@ export class OneToManySubjectBuilder {
                 return subject.entity === relatedEntity
             })
 
+            if (relatedEntitySubject && relation.isTreeChildren)
+                relatedEntitySubject.treeParentSubject = subject
+
             // if subject with entity was found take subject identifier as relation id map since it may contain extra properties resolved
             if (relatedEntitySubject)
                 relationIdMap = relatedEntitySubject.identifier
@@ -162,6 +165,8 @@ export class OneToManySubjectBuilder {
                         canBeUpdated: true,
                         identifier: relationIdMap,
                     })
+                    if (relation.isTreeChildren)
+                        relatedEntitySubject.treeParentSubject = subject
                     this.subjects.push(relatedEntitySubject)
                 }
 

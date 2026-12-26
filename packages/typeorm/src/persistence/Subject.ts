@@ -50,6 +50,12 @@ export class Subject {
     parentSubject?: Subject
 
     /**
+     * Subject of the tree parent whose tree children contain this subject's entity.
+     * Differs from the parent subject if another entity cascaded to this subject first.
+     */
+    treeParentSubject?: Subject
+
+    /**
      * Gets entity sent to the persistence (e.g. changed entity).
      * If entity is not set then this subject is created only for the entity loaded from the database,
      * or this subject is used for the junction operation (junction operations are relying only on identifier).
