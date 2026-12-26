@@ -113,7 +113,10 @@ export class DateUtils {
                 date.getUTCMilliseconds(),
             )
 
-        if (!useMilliseconds) date.setUTCMilliseconds(0)
+        if (!useMilliseconds) {
+            date = new Date(date)
+            date.setUTCMilliseconds(0)
+        }
 
         return date
     }

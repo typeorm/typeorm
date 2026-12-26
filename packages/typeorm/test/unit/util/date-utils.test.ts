@@ -19,3 +19,23 @@ describe("DateUtils", () => {
         )
     })
 })
+
+describe("DateUtils.mixedDateToDate", () => {
+    it("should drop the milliseconds without changing the given date", () => {
+        const date = new Date(Date.UTC(2024, 0, 15, 10, 30, 45, 123))
+
+        const result = DateUtils.mixedDateToDate(date, false, false)
+
+        expect(result.getUTCMilliseconds()).to.equal(0)
+        expect(result.getTime()).to.equal(Date.UTC(2024, 0, 15, 10, 30, 45, 0))
+        expect(date.getUTCMilliseconds()).to.equal(123)
+    })
+
+    it("should keep the milliseconds when asked to", () => {
+        const date = new Date(Date.UTC(2024, 0, 15, 10, 30, 45, 123))
+
+        const result = DateUtils.mixedDateToDate(date, false, true)
+
+        expect(result.getTime()).to.equal(date.getTime())
+    })
+})
