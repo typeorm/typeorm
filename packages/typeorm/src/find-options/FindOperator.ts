@@ -158,4 +158,28 @@ export class FindOperator<T> {
                       )
         }
     }
+
+    /**
+     * Creates a copy of this operator with its value mapped, which leaves
+     * this one unchanged so it can be used again. Each value of an operator of
+     * many values is mapped on its own, and a nested operator is given to the
+     * function as it is.
+     *
+     * @param map
+     */
+    mapValue(map: (value: any) => any): FindOperator<T> {
+        const copy: FindOperator<T> = Object.assign(
+            Object.create(Object.getPrototypeOf(this)),
+            this,
+        )
+        const value = this._value
+        copy._value =
+            Array.isArray(value) &&
+            (this._multipleParameters ||
+                value.some((item) => InstanceChecker.isFindOperator(item)))
+                ? value.map((item) => map(item))
+                : map(value)
+
+        return copy
+    }
 }

@@ -11,6 +11,7 @@ import type {
 } from "../../src"
 import { DataSource, getMetadataArgsStorage, Table } from "../../src"
 import type { QueryResultCache } from "../../src/cache/QueryResultCache"
+import type { SpannerPostgresDataSourceOptions } from "../../src/driver/spanner-postgres/SpannerPostgresDataSourceOptions"
 import path from "path"
 import { ObjectUtils } from "../../src/util/ObjectUtils"
 import type { EntitySubscriberMetadataArgs } from "../../src/metadata-args/EntitySubscriberMetadataArgs"
@@ -52,6 +53,16 @@ export interface TestingOptions {
      * incompatible with a particular driver until the driver side is fixed.
      */
     disabledDrivers?: DatabaseType[]
+
+    /**
+     * Opts a test into the `spanner-postgres` driver. By default
+     * `disabledDrivers: ["spanner"]` also excludes `spanner-postgres`, and
+     * `enabledDrivers: ["spanner"]` does not include it: the PostgreSQL
+     * dialect of Spanner differs from GoogleSQL in many ways, so only the
+     * tests that are known to pass on it opt in. Has no effect on other
+     * drivers.
+     */
+    spannerPostgres?: boolean
 
     /**
      * Entities needs to be included in the connection for the given test suite.
@@ -234,6 +245,13 @@ export function setupTestingConnections(
             if (options?.disabledDrivers?.includes(connectionOptions.type!))
                 return false
 
+            if (
+                connectionOptions.type === "spanner-postgres" &&
+                options?.disabledDrivers?.includes("spanner") &&
+                !options.spannerPostgres
+            )
+                return false
+
             if (options?.enabledDrivers?.length)
                 return (
                     options.enabledDrivers.indexOf(connectionOptions.type!) !==
@@ -337,8 +355,43 @@ getMetadataArgsStorage().entitySubscribers.push({
     target: GeneratedColumnReplacerSubscriber,
 } as EntitySubscriberMetadataArgs)
 
+const spannerPostgresDatabases = new Set<string>()
+
+/**
+ * Creates, if missing, the PostgreSQL dialect database of a `spanner-postgres`
+ * connection. The emulator only starts with a GoogleSQL database, and a
+ * database dialect can only be chosen when it is created.
+ */
+async function ensureSpannerPostgresDatabase(
+    options: SpannerPostgresDataSourceOptions & {
+        host?: string
+        port?: number
+    },
+): Promise<void> {
+    const databaseId = options.databaseId!
+    if (spannerPostgresDatabases.has(databaseId)) return
+
+    process.env.SPANNER_EMULATOR_HOST = `${options.host ?? "localhost"}:${options.port ?? 9010}`
+
+    const { Spanner } = await import("@google-cloud/spanner")
+    const spanner = new Spanner({ projectId: options.projectId })
+    const instance = spanner.instance(options.instanceId!)
+
+    const [exists] = await instance.database(databaseId).exists()
+    if (!exists) {
+        const [, operation] = await instance.createDatabase(databaseId, {
+            databaseDialect: "POSTGRESQL",
+            // the client would otherwise send GoogleSQL quoting
+            createStatement: `CREATE DATABASE "${databaseId}"`,
+        } as any)
+        await operation.promise()
+    }
+    await spanner.close()
+    spannerPostgresDatabases.add(databaseId)
+}
+
 export function createDataSource(options: DataSourceOptions): DataSource {
-    if (options.type === "spanner") {
+    if (options.type === "spanner" || options.type === "spanner-postgres") {
         const spannerOptions = options as DataSourceOptions & {
             host?: string
             port?: number
@@ -377,6 +430,8 @@ export async function createTestingConnections(
     const dataSourceOptions = setupTestingConnections(options)
     const dataSources: DataSource[] = []
     for (const options of dataSourceOptions) {
+        if (options.type === "spanner-postgres")
+            await ensureSpannerPostgresDatabase(options)
         const dataSource = createDataSource(options)
         await dataSource.initialize()
         dataSources.push(dataSource)
@@ -494,6 +549,17 @@ export async function closeTestingConnections(connections: DataSource[]) {
     await Promise.all(
         connections.map(async (connection) => {
             if (connection?.isInitialized) {
+                // Spanner foreign key names are unique in the whole database,
+                // so the tables a test leaves in its schemas would conflict
+                // with the same tables another test creates in other schemas
+                if (connection.options.type === "spanner-postgres") {
+                    const queryRunner = connection.createQueryRunner()
+                    try {
+                        await queryRunner.clearDatabase()
+                    } finally {
+                        await queryRunner.release()
+                    }
+                }
                 await connection.destroy()
             }
         }),
