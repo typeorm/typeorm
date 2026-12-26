@@ -2961,8 +2961,10 @@ export class MysqlQueryRunner extends BaseQueryRunner implements QueryRunner {
                                 dbColumn["EXTRA"].includes("DEFAULT_GENERATED")
                             ) {
                                 // MySQL 8 expression defaults can contain backslash-escaped quotes. They are
-                                // already SQL expressions, so doubling those quotes would terminate the literal.
-                                tableColumn.default = `'${String(dbColumn["COLUMN_DEFAULT"])}'`
+                                // already SQL expressions, so do not wrap or escape them as string literals.
+                                tableColumn.default = String(
+                                    dbColumn["COLUMN_DEFAULT"],
+                                ).replaceAll("\\'", "'")
                             } else {
                                 tableColumn.default = `'${String(
                                     dbColumn["COLUMN_DEFAULT"],
