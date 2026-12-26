@@ -121,7 +121,7 @@ services:
 
   # spanner
   spanner:
-    image: roryq/spanner-emulator@sha256:1461e91b814a15074571be7f1dda38402e46279bec73630fc5fa905a2c551dfc # latest
+    image: "roryq/spanner-emulator@sha256:4f2996788c6ce69efd78cf3f8eb6c80ed3766143b58da9d72159db30447a1b8a" # v1.5.63
     container_name: "typeorm-spanner"
     ports:
       - "9010:9010"
