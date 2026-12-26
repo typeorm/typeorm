@@ -92,7 +92,7 @@ export interface EntitySchemaColumnOptions extends SpatialColumnOptions {
     /**
      * Specifies if this column will use AUTO_INCREMENT or not (e.g. generated number).
      */
-    generated?: true | "increment" | "uuid" | "rowid"
+    generated?: true | "increment" | "uuid" | "rowid" | "identity"
 
     /**
      * Specifies if column's value must be unique or not.
@@ -169,6 +169,11 @@ export interface EntitySchemaColumnOptions extends SpatialColumnOptions {
     generatedType?: "VIRTUAL" | "STORED"
 
     /**
+     * Identity column type. Supports only in Postgres 10+.
+     */
+    generatedIdentity?: "ALWAYS" | "BY DEFAULT"
+
+    /**
      * Return type of HSTORE column.
      * Returns value as string or as object.
      */
@@ -196,6 +201,13 @@ export interface EntitySchemaColumnOptions extends SpatialColumnOptions {
      * Foreign key options of this column.
      */
     foreignKey?: EntitySchemaColumnForeignKeyOptions
+
+    /**
+     * Indicates if date values should be stored and retrieved in UTC timezone
+     * instead of local timezone. Only applies to "date" column type.
+     * Default value is "false" (uses local timezone for backward compatibility).
+     */
+    utc?: boolean
 
     /**
      * Query to be used to populate the column data. This query is used when generating the relational db script.

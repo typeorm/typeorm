@@ -130,25 +130,27 @@ export class EntitySchemaTransformer {
                     enumName: regularColumn.enumName,
                     asExpression: regularColumn.asExpression,
                     generatedType: regularColumn.generatedType,
+                    generatedIdentity: regularColumn.generatedIdentity,
                     hstoreType: regularColumn.hstoreType,
                     array: regularColumn.array,
                     transformer: regularColumn.transformer,
                     spatialFeatureType: regularColumn.spatialFeatureType,
                     srid: regularColumn.srid,
                     query: regularColumn.query,
+                    utc: regularColumn.utc,
                 },
             }
             metadataArgsStorage.columns.push(columnArgs)
 
             if (regularColumn.generated) {
-                const generationArgs: GeneratedMetadataArgs = {
+                const generationArgs = {
                     target: options.target ?? options.name,
                     propertyName: columnName,
                     strategy:
                         typeof regularColumn.generated === "string"
                             ? regularColumn.generated
                             : "increment",
-                }
+                } as GeneratedMetadataArgs
                 metadataArgsStorage.generations.push(generationArgs)
             }
 
