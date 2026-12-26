@@ -422,7 +422,7 @@ describe("query builder > order-by", () => {
                         .leftJoin(
                             (subQuery) =>
                                 subQuery
-                                    .select("comment_inner.postId", "postId")
+                                    .select("comment_inner.postId", "post_id")
                                     .addSelect(
                                         "COUNT(comment_inner.id)",
                                         "total",
@@ -430,7 +430,7 @@ describe("query builder > order-by", () => {
                                     .from(Comment, "comment_inner")
                                     .groupBy("comment_inner.postId"),
                             "sub",
-                            "sub.postId = post.id",
+                            "sub.post_id = post.id",
                         )
                         .addSelect("sub.total", "sub_total")
                         .orderBy("post.num1 + sub.total", "ASC")
@@ -570,6 +570,73 @@ describe("query builder > order-by", () => {
                     expect(entities[0].post.title).to.be.equal("post.title")
                 }),
             ))
+
+        it("should order joined pages by a mapped column with a hyphen", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const posts = dataSource.getRepository(Post)
+                    await posts.save(
+                        posts.create([
+                            { myOrder: 1, sortRank: 20 },
+                            { myOrder: 2, sortRank: 10 },
+                        ]),
+                    )
+
+                    const page = await posts
+                        .createQueryBuilder("post")
+                        .leftJoin(
+                            Comment,
+                            "comment",
+                            "comment.postId = post.id",
+                        )
+                        .orderBy("post.sort-rank", "ASC")
+                        .take(1)
+                        .getMany()
+
+                    expect(page.map((post) => post.sortRank)).to.deep.equal([
+                        10,
+                    ])
+                }),
+            ))
+
+        for (const delimiter of ["$$", "$label$"]) {
+            it(`should preserve ${delimiter} string contents in paginated ordering`, async function () {
+                const postgres = dataSources.filter(({ driver }) =>
+                    DriverUtils.isPostgresFamily(driver),
+                )
+                if (postgres.length === 0) this.skip()
+
+                await Promise.all(
+                    postgres.map(async (dataSource) => {
+                        const posts = dataSource.getRepository(Post)
+                        await posts.save(
+                            posts.create([
+                                { myOrder: 1, title: "other" },
+                                { myOrder: 2, title: " post.title " },
+                            ]),
+                        )
+
+                        const page = await posts
+                            .createQueryBuilder("post")
+                            .leftJoin(
+                                Comment,
+                                "comment",
+                                "comment.postId = post.id",
+                            )
+                            .orderBy(
+                                `CASE WHEN post.title = ${delimiter} post.title ${delimiter} THEN 0 ELSE 1 END`,
+                            )
+                            .addOrderBy("post.id", "ASC")
+                            .take(1)
+                            .getMany()
+
+                        expect(page.map((post) => post.title)).to.deep.equal([
+                            " post.title ",
+                        ])
+                    }),
+                )
+            })
+        }
 
         it("should not rewrite alias references after backslash-escaped quotes inside orderBy string literals", () =>
             Promise.all(

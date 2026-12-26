@@ -21,6 +21,9 @@ export class Post {
     @Column()
     num2: number = 1
 
+    @Column({ name: "sort-rank", default: 0 })
+    sortRank: number
+
     @Column({ nullable: true })
     title: string
 

@@ -3007,8 +3007,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         ) {
             selectionPath = (
                 this.dataSource.driver as
-                    | AbstractSqliteDriver
-                    | ReactNativeDriver
+                    AbstractSqliteDriver | ReactNativeDriver
             ).wrapWithJsonFunction(selectionPath, column, false)
         }
 
@@ -3919,6 +3918,19 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             }
         }
 
+        // Preserve the legacy whole-name lookup for mapped columns whose
+        // database names include characters such as a hyphen.
+        const separator = orderCriteria.indexOf(".")
+        const mappedAlias = orderCriteria.slice(0, separator)
+        const mappedColumn = orderCriteria.slice(separator + 1)
+        const alias = aliasesByName.get(mappedAlias)
+        if (
+            alias?.hasMetadata &&
+            alias.metadata.findColumnWithDatabaseName(mappedColumn)
+        ) {
+            return buildReference(mappedAlias, mappedColumn)
+        }
+
         const replaceColumnReferences = (criteria: string) =>
             criteria.replaceAll(
                 qualifiedColumnReferencePattern,
@@ -3972,12 +3984,50 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             return backslashCount % 2 === 1
         }
 
+        const postgres = DriverUtils.isPostgresFamily(this.dataSource.driver)
+        const dollarQuote =
+            /\$(?:[A-Za-z_\u0080-\uFFFF][A-Za-z0-9_\u0080-\uFFFF]*)?\$/y
+        const identifierCharacter = /[A-Za-z0-9_$\u0080-\uFFFF]/
+        const quotedIdentifier = /"(?:[^"]|"")*"/y
         const replaceOutsideStringLiterals = (criteria: string) => {
             let result = ""
             let start = 0
             let index = 0
 
             while (index < criteria.length) {
+                if (postgres && criteria[index] === '"') {
+                    quotedIdentifier.lastIndex = index
+                    if (quotedIdentifier.test(criteria)) {
+                        index = quotedIdentifier.lastIndex
+                        continue
+                    }
+                }
+
+                if (
+                    postgres &&
+                    criteria[index] === "$" &&
+                    !identifierCharacter.test(criteria[index - 1] ?? "")
+                ) {
+                    dollarQuote.lastIndex = index
+                    const delimiter = dollarQuote.exec(criteria)?.[0]
+                    if (delimiter) {
+                        const end = criteria.indexOf(
+                            delimiter,
+                            dollarQuote.lastIndex,
+                        )
+                        if (end !== -1) {
+                            result += replaceColumnReferences(
+                                criteria.slice(start, index),
+                            )
+                            const quoteEnd = end + delimiter.length
+                            result += criteria.slice(index, quoteEnd)
+                            index = quoteEnd
+                            start = quoteEnd
+                            continue
+                        }
+                    }
+                }
+
                 if (criteria[index] !== "'") {
                     index++
                     continue
