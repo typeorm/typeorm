@@ -277,7 +277,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
     /**
      * Specifies FROM which entity's table select/update/delete will be executed.
      * Also sets a main string alias of the selection data.
-     * Removes all previously set from-s.
+     * Previously set from-s are not removed, they stay in the FROM clause.
      */
     from<T extends ObjectLiteral>(
         entityTarget: (qb: SelectQueryBuilder<any>) => SelectQueryBuilder<any>,
@@ -287,7 +287,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
     /**
      * Specifies FROM which entity's table select/update/delete will be executed.
      * Also sets a main string alias of the selection data.
-     * Removes all previously set from-s.
+     * Previously set from-s are not removed, they stay in the FROM clause.
      */
     from<T extends ObjectLiteral>(
         entityTarget: EntityTarget<T>,
@@ -297,7 +297,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
     /**
      * Specifies FROM which entity's table select/update/delete will be executed.
      * Also sets a main string alias of the selection data.
-     * Removes all previously set from-s.
+     * Previously set from-s are not removed, they stay in the FROM clause.
      *
      * @param entityTarget
      * @param aliasName
