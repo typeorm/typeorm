@@ -29,7 +29,7 @@ docker compose up postgres-17
 Fork and clone the repository:
 
 1. Login to your GitHub account or create one by following the instructions given [here](https://github.com/signup/free).
-2. [Fork](http://help.github.com/forking) the [main TypeORM repository](https://github.com/typeorm/typeorm).
+2. [Fork](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/fork-a-repo) the [main TypeORM repository](https://github.com/typeorm/typeorm).
 3. Clone your fork of the TypeORM repository and define an `upstream` remote pointing back to
    the TypeORM repository that you forked in the first place.
 
