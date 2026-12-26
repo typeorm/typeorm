@@ -164,17 +164,21 @@ export class DateUtils {
      *
      * @param value
      * @param skipSeconds
+     * @param utc read the time from the UTC fields of a Date value
      */
     static mixedTimeToString(
         value: string | any,
         skipSeconds: boolean = false,
+        utc: boolean = false,
     ): string | any {
         value =
             value instanceof Date
-                ? value.getHours() +
+                ? (utc ? value.getUTCHours() : value.getHours()) +
                   ":" +
-                  value.getMinutes() +
-                  (!skipSeconds ? ":" + value.getSeconds() : "")
+                  (utc ? value.getUTCMinutes() : value.getMinutes()) +
+                  (!skipSeconds
+                      ? ":" + (utc ? value.getUTCSeconds() : value.getSeconds())
+                      : "")
                 : value
         if (typeof value === "string") {
             return value
