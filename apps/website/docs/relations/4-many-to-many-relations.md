@@ -76,6 +76,41 @@ This example will produce following tables:
 +-------------+--------------+----------------------------+
 ```
 
+### Sharing a column between both foreign keys
+
+When both entities have a composite primary key with a common part, such as a tenant id, the junction table can store that part once.
+Give the column the same `name` in `joinColumns` and `inverseJoinColumns`:
+
+```typescript
+@Entity()
+export class User {
+    @PrimaryColumn()
+    tenantId: number
+
+    @PrimaryColumn()
+    id: number
+
+    @ManyToMany(() => Group)
+    @JoinTable({
+        name: "user_groups",
+        joinColumns: [
+            { name: "tenant_id", referencedColumnName: "tenantId" },
+            { name: "user_id", referencedColumnName: "id" },
+        ],
+        inverseJoinColumns: [
+            { name: "tenant_id", referencedColumnName: "tenantId" },
+            { name: "group_id", referencedColumnName: "id" },
+        ],
+    })
+    groups: Group[]
+}
+```
+
+The `user_groups` table has three columns, `tenant_id`, `user_id` and `group_id`, and `tenant_id` is part of both foreign keys.
+Both entities must have the same value in the shared column. TypeORM does not check this, and linking a user to a group of another tenant can store the link under the wrong tenant.
+
+At least one column must differ between the two sides. If all the names are the same, or if a name is not set on both sides, the duplicated columns get the `_1` and `_2` suffixes. To keep two separate columns, give them different names, such as `tenant_id_1` and `tenant_id_2`.
+
 ## Saving many-to-many relations
 
 With [cascades](./1-relations.md#cascades) enabled, you can save this relation with only one `save` call.
