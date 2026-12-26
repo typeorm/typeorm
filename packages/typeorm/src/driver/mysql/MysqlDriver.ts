@@ -1182,6 +1182,9 @@ export class MysqlDriver implements Driver {
                 multipleStatements: options.multipleStatements,
                 flags: options.flags,
                 stringifyObjects: true,
+                // Keep MariaDB JSON serialized so hydration parses it exactly once,
+                // including JSON string values that themselves contain valid JSON.
+                jsonStrings: options.type === "mariadb",
             },
             {
                 host: credentials.host,
