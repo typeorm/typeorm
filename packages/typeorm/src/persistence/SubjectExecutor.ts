@@ -1040,8 +1040,8 @@ export class SubjectExecutor {
                 // if column is deletedAt
                 if (column.isDeleteDate) return
 
-                // update nullable columns
-                if (column.isNullable) {
+                // update nullable columns, only an insert stores undefined values as NULL
+                if (column.isNullable && subject.mustBeInserted) {
                     const columnValue = column.getEntityValue(subject.entity!)
                     if (columnValue === undefined)
                         column.setEntityValue(subject.entity!, null)
