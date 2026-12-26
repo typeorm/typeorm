@@ -242,6 +242,16 @@ export class User {
 }
 ```
 
+On PostgreSQL, a `uuid` column can use another database function to generate its value, for example `uuidv7()` on PostgreSQL 18:
+
+```typescript
+@Entity()
+export class User {
+    @PrimaryGeneratedColumn("uuid", { default: () => "uuidv7()" })
+    id: string
+}
+```
+
 Learn more about [entity columns](../entity/1-entities.md#entity-columns).
 
 #### `@ObjectIdColumn`
