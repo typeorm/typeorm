@@ -20,7 +20,7 @@ There are several options you can specify for relations:
 - `deferrable: "INITIALLY DEFERRED"|"INITIALLY IMMEDIATE"` - When set, foreign key constraints are deferrable (e.g. validated at commit time). For many-to-many relations this applies to both junction-table foreign keys. Supported on PostgreSQL, better-sqlite3, and SAP HANA.
 - `nullable: boolean` (default: `true`) - Indicates whether this relation's column is nullable or not. By default it is nullable. For `ManyToOne` and owning `OneToOne` relations, setting `nullable: false` also causes TypeORM to use `INNER JOIN` instead of `LEFT JOIN` when loading the relation, since the related entity is guaranteed to exist.
 - `orphanedRowAction: "nullify" | "delete" | "soft-delete" | "disable"` (default: `nullify`) - When a parent is saved (cascading enabled) without a child/children that still exists in database, this will control what shall happen to them.
-    - _nullify_ will remove the relation key. If the foreign key column is non-nullable, the orphaned row will be deleted instead since it cannot be set to `null`.
+    - _nullify_ will remove the relation key. If the foreign key column is non-nullable, it cannot be set to `null`, so the orphaned row will be soft-deleted instead when the child entity has a `@DeleteDateColumn`, and deleted otherwise.
     - _delete_ will remove these children from database.
     - _soft-delete_ will mark children as soft-deleted.
     - _disable_ will keep the relation intact. To delete, one has to use their own repository.
