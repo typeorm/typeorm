@@ -513,15 +513,25 @@ Calling `manager.remove(entity)` with `cascade: true` or `cascade: ["remove"]` o
 
 Calling `recover()` on a soft-deleted entity with many-to-many relations no longer throws a duplicate key violation. Junction table rows are not touched by `softRemove`, but TypeORM previously couldn't see them when loading the entity for recovery, causing it to attempt duplicate inserts.
 
-As a side effect, many-to-many junction comparisons during `save()` now include soft-deleted related entities. If you explicitly set a relation array that excludes a soft-deleted entity, its junction row will be removed:
+Saving an entity does not remove the junction rows of soft-deleted related entities, as in 0.3. Those entities are hidden from `find()`, so a relation array that was loaded and saved back does not contain them, and it would be wrong to treat that as a request to unlink them. The links are still there when the entities are restored:
 
 ```typescript
 // photo2 was independently soft-deleted but its junction row exists
 user.manyToManyPhotos = [photo1] // photo2 excluded
-await manager.save(user) // junction row for photo2 is now removed
+await manager.save(user) // junction row for photo2 is kept
 ```
 
-This only applies when the relation property is explicitly set. If it is `undefined`, no comparison is performed and junction rows are left intact.
+To unlink a soft-deleted entity, use the relation query builder:
+
+```typescript
+await manager
+    .createQueryBuilder()
+    .relation(User, "manyToManyPhotos")
+    .of(user)
+    .remove(photo2)
+```
+
+This also applies if the relation array was loaded with `withDeleted: true` and the soft-deleted entity was removed from it: `save()` cannot tell it apart from an entity the caller never saw.
 
 ### Logger
 
