@@ -890,7 +890,7 @@ export class PostgresDriver implements Driver {
         ) {
             value = DateUtils.normalizeHydratedDate(value)
         } else if (columnMetadata.type === "date") {
-            value = DateUtils.mixedDateToDateString(value, {
+            value = DateUtils.hydratedDateToDateString(value, {
                 utc: columnMetadata.utc,
             })
         } else if (columnMetadata.type === "time") {
