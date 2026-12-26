@@ -119,6 +119,7 @@ export class JunctionEntityMetadataBuilder {
                         unsigned: referencedColumn.unsigned,
                         enum: referencedColumn.enum,
                         enumName: referencedColumn.enumName,
+                        transformer: referencedColumn.transformer,
                         foreignKeyConstraintName:
                             joinColumn?.foreignKeyConstraintName,
                         nullable: false,
@@ -181,6 +182,7 @@ export class JunctionEntityMetadataBuilder {
                             unsigned: inverseReferencedColumn.unsigned,
                             enum: inverseReferencedColumn.enum,
                             enumName: inverseReferencedColumn.enumName,
+                            transformer: inverseReferencedColumn.transformer,
                             foreignKeyConstraintName:
                                 joinColumn?.foreignKeyConstraintName,
                             name: columnName,

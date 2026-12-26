@@ -257,6 +257,7 @@ export class RelationJoinColumnBuilder {
                             comment: referencedColumn.comment,
                             enum: referencedColumn.enum,
                             enumName: referencedColumn.enumName,
+                            transformer: referencedColumn.transformer,
                             primary: relation.isPrimary,
                             nullable: relation.isNullable,
                         },
