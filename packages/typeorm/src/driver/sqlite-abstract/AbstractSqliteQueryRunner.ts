@@ -12,7 +12,9 @@ import type { ReadStream } from "../../platform/PlatformTools"
 import type { TableIndexOptions } from "../../schema-builder/options/TableIndexOptions"
 import { TableUnique } from "../../schema-builder/table/TableUnique"
 import { BaseQueryRunner } from "../../query-runner/BaseQueryRunner"
+import { QueryLock } from "../../query-runner/QueryLock"
 import { OrmUtils } from "../../util/OrmUtils"
+import { RandomGenerator } from "../../util/RandomGenerator"
 import { TableCheck } from "../../schema-builder/table/TableCheck"
 import type { IsolationLevel } from "../types/IsolationLevel"
 import { validateIsolationLevel } from "../validate-isolation-level"
@@ -38,6 +40,11 @@ export abstract class AbstractSqliteQueryRunner
     driver: AbstractSqliteDriver
 
     protected transactionPromise: Promise<any> | null = null
+
+    // A down migration needs the original DDL when the generated expressions are unknown.
+    private readonly tablesWithoutMetadata = new WeakMap<Table, string>()
+    private readonly renameLock = new QueryLock()
+    private renameInProgress = false
 
     // -------------------------------------------------------------------------
     // Constructor
@@ -394,6 +401,7 @@ export abstract class AbstractSqliteQueryRunner
         const table = InstanceChecker.isTable(tableOrName)
             ? tableOrName
             : await this.getCachedTable(tableOrName)
+        this.ensureGeneratedColumnMetadata(table)
         const upQueries: Query[] = []
         const downQueries: Query[] = []
 
@@ -486,6 +494,7 @@ export abstract class AbstractSqliteQueryRunner
         const oldTable = InstanceChecker.isTable(oldTableOrName)
             ? oldTableOrName
             : await this.getCachedTable(oldTableOrName)
+        this.ensureGeneratedColumnMetadata(oldTable)
         const newTable = oldTable.clone()
 
         newTable.name = newTableName
@@ -630,6 +639,40 @@ export abstract class AbstractSqliteQueryRunner
         oldTableColumnOrName: TableColumn | string,
         newTableColumnOrName: TableColumn | string,
     ): Promise<void> {
+        // A query subscriber can await a rename while the current rename
+        // waits for that subscriber. Queuing it would deadlock this runner.
+        if (
+            this.renameInProgress &&
+            this.dataSource.subscribers.some(
+                (subscriber) =>
+                    !!subscriber.beforeQuery || !!subscriber.afterQuery,
+            )
+        ) {
+            throw new TypeORMError(
+                "Cannot start another column rename while a rename is running with query subscribers.",
+            )
+        }
+
+        // A rollback on this connection would also undo an overlapping rename.
+        const release = await this.renameLock.acquire()
+        this.renameInProgress = true
+        try {
+            await this.renameColumnInternal(
+                tableOrName,
+                oldTableColumnOrName,
+                newTableColumnOrName,
+            )
+        } finally {
+            this.renameInProgress = false
+            release()
+        }
+    }
+
+    private async renameColumnInternal(
+        tableOrName: Table | string,
+        oldTableColumnOrName: TableColumn | string,
+        newTableColumnOrName: TableColumn | string,
+    ): Promise<void> {
         const table = InstanceChecker.isTable(tableOrName)
             ? tableOrName
             : await this.getCachedTable(tableOrName)
@@ -640,6 +683,68 @@ export abstract class AbstractSqliteQueryRunner
             throw new TypeORMError(
                 `Column "${oldTableColumnOrName}" was not found in the "${table.name}" table.`,
             )
+
+        // When the expression is only in the database, let SQLite rename
+        // its column references using the schema at this point in the migration.
+        if (
+            !this.sqlMemoryMode &&
+            typeof newTableColumnOrName === "string" &&
+            this.tablesWithoutMetadata.has(table)
+        ) {
+            const rename = (from: string, to: string) =>
+                new Query(
+                    `ALTER TABLE ${this.escapePath(table.name)} RENAME COLUMN ${this.driver.escape(from)} TO ${this.driver.escape(to)}`,
+                )
+            const hasRecordedExpressions = table.columns.some(
+                (column) => column.generatedType && column.asExpression,
+            )
+            if (
+                hasRecordedExpressions &&
+                this.driver.transactionSupport !== "nested"
+            ) {
+                throw new TypeORMError(
+                    `Renaming a column in "${table.name}" with partial generated column metadata requires savepoint support.`,
+                )
+            }
+
+            // A migration may have issued BEGIN itself. A savepoint keeps
+            // the rename and metadata writes atomic inside that transaction.
+            const savepoint = hasRecordedExpressions
+                ? `SAVEPOINT ${this.driver.escape(RandomGenerator.uuidv4())}`
+                : undefined
+            let updated: Table
+            let sql: string | undefined
+            try {
+                if (savepoint) await this.query(savepoint)
+                await this.executeQueries(
+                    rename(oldColumn.name, newTableColumnOrName),
+                    rename(newTableColumnOrName, oldColumn.name),
+                )
+                updated = (await this.loadTables([table.name]))[0]
+                sql = this.tablesWithoutMetadata.get(updated)
+                if (hasRecordedExpressions && sql)
+                    await this.refreshGeneratedColumnMetadata(
+                        table,
+                        updated,
+                        sql,
+                    )
+                if (savepoint) await this.query(`RELEASE ${savepoint}`)
+            } catch (error) {
+                if (savepoint) {
+                    try {
+                        await this.query(`ROLLBACK TO ${savepoint}`)
+                        await this.query(`RELEASE ${savepoint}`)
+                    } catch {
+                        // Preserve the original error if SQLite already rolled back.
+                    }
+                }
+                throw error
+            }
+            this.replaceCachedTable(table, updated)
+            if (sql) this.tablesWithoutMetadata.set(table, sql)
+            else this.tablesWithoutMetadata.delete(table)
+            return
+        }
 
         let newColumn: TableColumn
         if (InstanceChecker.isTableColumn(newTableColumnOrName)) {
@@ -1556,6 +1661,8 @@ export abstract class AbstractSqliteQueryRunner
             return []
         }
 
+        let metadataColumns: Promise<ObjectLiteral[]> | undefined
+
         // create table schemas for loaded tables
         return Promise.all(
             dbTables.map(async (dbTable) => {
@@ -1643,21 +1750,26 @@ export abstract class AbstractSqliteQueryRunner
                             tableColumn.generatedType =
                                 dbColumn["hidden"] === 2 ? "VIRTUAL" : "STORED"
 
-                            const asExpressionQuery =
-                                this.selectTypeormMetadataSql({
-                                    table: table.name,
-                                    type: MetadataTableType.GENERATED_COLUMN,
-                                    name: tableColumn.name,
-                                })
-
-                            const results = await this.query(
-                                asExpressionQuery.query,
-                                asExpressionQuery.parameters,
+                            metadataColumns ??= this.loadPragmaRecords(
+                                this.getTypeormMetadataTableName(),
+                                "table_xinfo",
                             )
-                            if (results[0]?.value) {
-                                tableColumn.asExpression = results[0].value
-                            } else {
-                                tableColumn.asExpression = ""
+                            if ((await metadataColumns).length) {
+                                const { query, parameters } =
+                                    this.selectTypeormMetadataSql({
+                                        table: table.name,
+                                        type: MetadataTableType.GENERATED_COLUMN,
+                                        name: tableColumn.name,
+                                    })
+                                const results = await this.query(
+                                    query,
+                                    parameters,
+                                )
+                                tableColumn.asExpression =
+                                    results[0]?.value ?? ""
+                            }
+                            if (!tableColumn.asExpression) {
+                                this.tablesWithoutMetadata.set(table, tableSql)
                             }
                         }
 
@@ -2221,11 +2333,119 @@ export abstract class AbstractSqliteQueryRunner
         return c
     }
 
+    private async refreshGeneratedColumnMetadata(
+        table: Table,
+        updated: Table,
+        sql: string,
+    ): Promise<void> {
+        // RENAME COLUMN preserves column order and rewrites expressions in SQLite.
+        // Update only the records that existed before the rename.
+        const expressions = this.getGeneratedExpressions(sql)
+        for (const [index, column] of table.columns.entries()) {
+            if (!column.generatedType || !column.asExpression) continue
+            const renamed = updated.columns[index]
+            const expression = expressions[index]
+            if (!expression) {
+                throw new TypeORMError(
+                    `Cannot read the expression for generated column "${renamed.name}" in "${table.name}".`,
+                )
+            }
+            if (
+                renamed.name === column.name &&
+                expression === column.asExpression
+            )
+                continue
+            const update = (from: string, name: string, value: string) =>
+                this.updateTypeormMetadataSql({
+                    table: table.name,
+                    type: MetadataTableType.GENERATED_COLUMN,
+                    name: from,
+                    valueToSet: { name, value },
+                })
+            await this.executeQueries(
+                update(column.name, renamed.name, expression),
+                update(renamed.name, column.name, column.asExpression),
+            )
+            renamed.asExpression = expression
+        }
+    }
+
+    private getGeneratedExpressions(sql: string): string[] {
+        const expressions: string[] = []
+        // Match the top-level column definitions to table_xinfo in declaration order.
+        // Skip quoted text and comments when balancing parentheses in AS (...).
+        const tokens =
+            /'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|\/\*[\s\S]*?\*\/|[\w$\u0080-\uFFFF]+|[(),]/g
+        let depth = 0
+        let columnIndex = 0
+        let previous = ""
+        let start = -1
+        for (const { 0: token, index } of sql.matchAll(tokens)) {
+            if (token.startsWith("--") || token.startsWith("/*")) continue
+            if (token === "(") {
+                if (depth === 1 && previous.toUpperCase() === "AS") {
+                    start = index + 1
+                }
+                depth++
+            } else if (token === ")") {
+                depth--
+                if (depth === 1 && start !== -1) {
+                    expressions[columnIndex] = sql.slice(start, index)
+                    start = -1
+                }
+            } else if (depth === 1 && token === ",") {
+                columnIndex++
+            }
+            previous = token
+        }
+        return expressions
+    }
+
+    private ensureGeneratedColumnMetadata(table: Table): void {
+        const column = table.columns.find(
+            (column) =>
+                column.generatedType && column.asExpression === undefined,
+        )
+        if (column) {
+            throw new TypeORMError(
+                `Cannot alter "${table.name}" without metadata for generated column "${column.name}".`,
+            )
+        }
+    }
+
     protected async recreateTable(
         newTable: Table,
         oldTable: Table,
         migrateData = true,
     ): Promise<void> {
+        const originalSql = this.tablesWithoutMetadata.get(oldTable)
+        if (!this.sqlMemoryMode || !originalSql) {
+            this.ensureGeneratedColumnMetadata(oldTable)
+        }
+        // Render missing expressions without treating them as metadata changes.
+        let definition = newTable
+        if (
+            originalSql &&
+            newTable.columns.some((c) => c.generatedType && !c.asExpression)
+        ) {
+            definition = newTable.clone()
+            const expressions = this.getGeneratedExpressions(originalSql)
+            for (const [index, column] of definition.columns.entries()) {
+                if (!column.generatedType || column.asExpression) continue
+                let source = oldTable.columns.findIndex(
+                    (c) => c.name === column.name,
+                )
+                // changeColumns replaces a renamed column in place.
+                if (
+                    source === -1 &&
+                    oldTable.columns.length === definition.columns.length
+                )
+                    source = index
+                column.asExpression = expressions[source]
+            }
+        }
+        this.ensureGeneratedColumnMetadata(definition)
+
         const upQueries: Query[] = []
         const downQueries: Query[] = []
 
@@ -2243,7 +2463,8 @@ export abstract class AbstractSqliteQueryRunner
         }temporary_${tableNameNew}`
 
         // create new table
-        upQueries.push(this.createTableSql(newTable, true, true))
+        definition.name = newTable.name
+        upQueries.push(this.createTableSql(definition, true, true))
         downQueries.push(this.dropTableSql(newTable))
 
         // migrate all data from the old table into new table
@@ -2303,7 +2524,11 @@ export abstract class AbstractSqliteQueryRunner
 
         // drop old table
         upQueries.push(this.dropTableSql(oldTable))
-        downQueries.push(this.createTableSql(oldTable, true))
+        downQueries.push(
+            originalSql
+                ? new Query(originalSql)
+                : this.createTableSql(oldTable, true),
+        )
 
         // rename old table
         upQueries.push(
@@ -2346,6 +2571,7 @@ export abstract class AbstractSqliteQueryRunner
                 // or it was changed to non-generated
                 return (
                     column.generatedType &&
+                    column.asExpression !== undefined &&
                     (!newTableColumn ||
                         (!newTableColumn.generatedType &&
                             !newTableColumn.asExpression))
@@ -2448,6 +2674,17 @@ export abstract class AbstractSqliteQueryRunner
             })
 
         await this.executeQueries(upQueries, downQueries)
+        // replaceCachedTable mutates oldTable in place. Save the definition
+        // that the next rebuild will need to restore.
+        if (definition !== newTable) {
+            definition.name = oldTable.name
+            this.tablesWithoutMetadata.set(
+                oldTable,
+                this.createTableSql(definition, true).query,
+            )
+        } else {
+            this.tablesWithoutMetadata.delete(oldTable)
+        }
         this.replaceCachedTable(oldTable, newTable)
     }
 
