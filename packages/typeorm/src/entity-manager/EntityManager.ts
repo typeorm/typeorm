@@ -170,10 +170,28 @@ export class EntityManager {
         let queryRunner = this.queryRunner
         let releaseTransactionLock: (() => void) | undefined
 
-        // if query runner is already defined in this class, it means this entity manager was already created for a single connection
-        // if its not defined we create a new query runner - single connection where we'll execute all our operations
+        const executeTransaction = async (): Promise<T> => {
+            // if query runner is already defined in this class, it means this entity manager was already created for a single connection
+            // if its not defined we create a new query runner - single connection where we'll execute all our operations
+            queryRunner ??= this.dataSource.createQueryRunner()
+            const runner = queryRunner
+
+            try {
+                await runner.startTransaction(isolation)
+                const result = await runInTransaction(runner.manager)
+                await runner.commitTransaction()
+                return result
+            } catch (err) {
+                try {
+                    // we throw original error even if rollback thrown an error
+                    await runner.rollbackTransaction()
+                } catch (rollbackError) {}
+                throw err
+            }
+        }
+
         try {
-            if (isIndependentTransaction && supportsTransactionScope)
+            if (isIndependentTransaction && supportsTransactionScope) {
                 // drivers that use a single connection (e.g. sqlite) serialize
                 // independent transactions with a lock shared by the driver;
                 // without async context tracking nested calls cannot be
@@ -181,43 +199,30 @@ export class EntityManager {
                 releaseTransactionLock =
                     await this.dataSource.driver.acquireTransactionLock?.()
 
-            queryRunner ??= this.dataSource.createQueryRunner()
-            const runner = queryRunner
-
-            await runner.startTransaction(isolation)
-
-            let result: T
-            if (isIndependentTransaction && supportsTransactionScope) {
-                // nested dataSource.transaction() calls inside the callback
-                // keep using savepoints instead of waiting for the lock
+                // nested dataSource.transaction() calls, including the ones made
+                // from transaction event subscribers, keep using savepoints
+                // instead of waiting for the lock held by this transaction
                 const transactionScope: TransactionScope = {
                     dataSource: this.dataSource,
                     active: true,
                 }
                 try {
-                    result = await runInTransactionScope(transactionScope, () =>
-                        runInTransaction(runner.manager),
+                    return await runInTransactionScope(
+                        transactionScope,
+                        executeTransaction,
                     )
                 } finally {
                     transactionScope.active = false
                 }
-            } else {
-                result = await runInTransaction(runner.manager)
             }
 
-            await runner.commitTransaction()
-            return result
-        } catch (err) {
-            try {
-                // we throw original error even if rollback thrown an error
-                await queryRunner?.rollbackTransaction()
-            } catch (rollbackError) {}
-            throw err
+            return await executeTransaction()
         } finally {
+            const runner = queryRunner
             try {
-                if (!this.queryRunner && queryRunner)
+                if (!this.queryRunner && runner)
                     // if we used a new query runner provider then release it
-                    await queryRunner.release()
+                    await runner.release()
             } finally {
                 releaseTransactionLock?.()
             }

@@ -8,6 +8,10 @@ import {
     reloadTestingDatabases,
 } from "../../../utils/test-utils"
 import type { DataSource } from "../../../../src/data-source/DataSource"
+import { EventSubscriber } from "../../../../src/decorator/listeners/EventSubscriber"
+import type { EntitySubscriberInterface } from "../../../../src/subscriber/EntitySubscriberInterface"
+import type { TransactionCommitEvent } from "../../../../src/subscriber/event/TransactionCommitEvent"
+import type { TransactionRollbackEvent } from "../../../../src/subscriber/event/TransactionRollbackEvent"
 import { Entry } from "./entity/Entry"
 
 function deferred() {
@@ -20,6 +24,24 @@ function deferred() {
 
 function delay(ms: number) {
     return new Promise<void>((ok) => setTimeout(ok, ms))
+}
+
+let onAfterCommit:
+    ((event: TransactionCommitEvent) => Promise<void> | void) | undefined
+let onAfterRollback:
+    ((event: TransactionRollbackEvent) => Promise<void> | void) | undefined
+
+@EventSubscriber()
+class Subscriber implements EntitySubscriberInterface {
+    async afterTransactionCommit(event: TransactionCommitEvent): Promise<void> {
+        await onAfterCommit?.(event)
+    }
+
+    async afterTransactionRollback(
+        event: TransactionRollbackEvent,
+    ): Promise<void> {
+        await onAfterRollback?.(event)
+    }
 }
 
 /**
@@ -35,10 +57,15 @@ describe("transaction > independent transactions", () => {
     before(async () => {
         dataSources = await createTestingConnections({
             entities: [Entry],
+            subscribers: [Subscriber],
             enabledDrivers: ["better-sqlite3", "sqljs"],
         })
     })
-    beforeEach(() => reloadTestingDatabases(dataSources))
+    beforeEach(async () => {
+        onAfterCommit = undefined
+        onAfterRollback = undefined
+        await reloadTestingDatabases(dataSources)
+    })
     after(() => closeTestingConnections(dataSources))
 
     async function labelsOf(dataSource: DataSource): Promise<string[]> {
@@ -278,6 +305,79 @@ describe("transaction > independent transactions", () => {
             expect(await labelsOf(dataSource)).to.deep.equal([
                 "nested-commit",
                 "outer",
+            ])
+        }
+    })
+
+    it("should not deadlock when a subscriber starts a transaction after commit", async () => {
+        for (const dataSource of dataSources) {
+            const events: string[] = []
+            onAfterCommit = async (event) => {
+                onAfterCommit = undefined
+                events.push("subscriber:start")
+                await event.manager.transaction(async (manager) => {
+                    await manager.save(new Entry("subscriber-commit"))
+                })
+                events.push("subscriber:end")
+            }
+
+            await dataSource.transaction(async (manager) => {
+                await manager.save(new Entry("A"))
+            })
+
+            expect(events).to.deep.equal(["subscriber:start", "subscriber:end"])
+            expect(await labelsOf(dataSource)).to.deep.equal([
+                "A",
+                "subscriber-commit",
+            ])
+
+            // the lock has to be released for the following transactions
+            await dataSource.transaction(async (manager) => {
+                await manager.save(new Entry("C"))
+            })
+            expect(await labelsOf(dataSource)).to.deep.equal([
+                "A",
+                "C",
+                "subscriber-commit",
+            ])
+        }
+    })
+
+    it("should not deadlock when a subscriber starts a transaction after rollback", async () => {
+        for (const dataSource of dataSources) {
+            const events: string[] = []
+            onAfterRollback = async (event) => {
+                onAfterRollback = undefined
+                events.push("subscriber:start")
+                await event.manager.transaction(async (manager) => {
+                    await manager.save(new Entry("subscriber-rollback"))
+                })
+                events.push("subscriber:end")
+            }
+
+            let message: string | undefined
+            try {
+                await dataSource.transaction(async (manager) => {
+                    await manager.save(new Entry("A"))
+                    throw new Error("Rollback A")
+                })
+            } catch (error) {
+                message = (error as Error).message
+            }
+            expect(message).to.equal("Rollback A")
+
+            expect(events).to.deep.equal(["subscriber:start", "subscriber:end"])
+            expect(await labelsOf(dataSource)).to.deep.equal([
+                "subscriber-rollback",
+            ])
+
+            // the lock has to be released for the following transactions
+            await dataSource.transaction(async (manager) => {
+                await manager.save(new Entry("C"))
+            })
+            expect(await labelsOf(dataSource)).to.deep.equal([
+                "C",
+                "subscriber-rollback",
             ])
         }
     })
