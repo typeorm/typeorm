@@ -366,7 +366,7 @@ describe("query builder > order-by", () => {
                         const post = new Post()
                         post.myOrder = i
                         post.num1 = i
-                        post.num2 = 5 - i
+                        post.num2 = 10 - 2 * i
                         await postRepository.save(post)
 
                         const comment = new Comment()
@@ -387,12 +387,11 @@ describe("query builder > order-by", () => {
                         .take(3)
                         .getRawAndEntities()
 
-                    // post.num1 + post.num2 == i + (5 - i) == 5 for every row,
-                    // so the query must simply run and honour `take`.
-                    expect(entities).to.have.lengthOf(3)
-                    for (const comment of entities) {
-                        expect(comment.post).to.not.be.undefined
-                    }
+                    expect(entities.map((comment) => comment.text)).to.eql([
+                        "comment-4",
+                        "comment-3",
+                        "comment-2",
+                    ])
                 }),
             ))
 
