@@ -27,6 +27,7 @@ import type { ReturningType } from "../driver/types/ReturningType"
 import type { OracleDriver } from "../driver/oracle/OracleDriver"
 import { InstanceChecker } from "../util/InstanceChecker"
 import { escapeRegExp } from "../util/escapeRegExp"
+import { getOracleUpdateReturningColumns } from "./ReturningResultsEntityUpdator"
 
 // todo: completely cover query builder with tests
 // todo: entityOrProperty can be target name. implement proper behaviour if it is.
@@ -954,12 +955,23 @@ export abstract class QueryBuilder<Entity extends ObjectLiteral> {
      * @param returningType
      */
     protected createReturningExpression(returningType: ReturningType): string {
-        const columns = this.getReturningColumns()
         const driver = this.dataSource.driver
+        const useOracleUpdateReturning =
+            driver.options.type === "oracle" &&
+            returningType === "update" &&
+            typeof this.expressionMap.returning !== "string" &&
+            this.expressionMap.updateEntity &&
+            this.expressionMap.whereEntities.length > 0 &&
+            this.expressionMap.mainAlias?.hasMetadata &&
+            driver.isReturningSqlSupported(returningType)
+        const columns = useOracleUpdateReturning
+            ? getOracleUpdateReturningColumns(this.expressionMap).allColumns
+            : this.getReturningColumns()
 
         // also add columns we must auto-return to perform entity updation
         // if user gave his own returning
         if (
+            !useOracleUpdateReturning &&
             typeof this.expressionMap.returning !== "string" &&
             this.expressionMap.extraReturningColumns.length > 0 &&
             driver.isReturningSqlSupported(returningType)
