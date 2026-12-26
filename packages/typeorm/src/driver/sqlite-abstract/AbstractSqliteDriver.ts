@@ -435,9 +435,7 @@ export abstract class AbstractSqliteDriver implements Driver {
                     value = value.replace(" ", "T")
                 }
                 if (
-                    /^\d\d\d\d-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d\d\d)?)?$/.test(
-                        value,
-                    )
+                    /^\d\d\d\d-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(value)
                 ) {
                     value += "Z"
                 }
