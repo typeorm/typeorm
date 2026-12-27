@@ -338,36 +338,48 @@ export class MigrationExecutor {
                     transactionStartedByUs = true
                 }
 
-                await migration
-                    .instance!.up(queryRunner)
-                    .catch((error) => {
-                        // informative log about migration failure
-                        this.dataSource.logger.logMigration(
-                            `Migration "${migration.name}" failed, error: ${error?.message}`,
-                        )
-                        throw error
-                    })
-                    .then(async () => {
-                        // now when migration is executed we need to insert record about it into the database
-                        await this.insertExecutedMigration(
-                            queryRunner,
-                            migration,
-                        )
-                        // commit transaction if we started it
-                        if (migration.transaction && transactionStartedByUs) {
-                            await queryRunner.commitTransaction()
-                            await queryRunner.afterMigration()
-                        }
-                    })
-                    .then(() => {
-                        // informative log about migration success
-                        successMigrations.push(migration)
-                        this.dataSource.logger.logSchemaBuild(
-                            `Migration ${migration.name} has been ${
-                                this.fake ? "(fake) " : ""
-                            }executed successfully.`,
-                        )
-                    })
+                // outside a transaction, the calls above did not run beforeMigration()
+                const runsWithoutTransaction = !queryRunner.isTransactionActive
+                if (runsWithoutTransaction) await queryRunner.beforeMigration()
+
+                try {
+                    await migration
+                        .instance!.up(queryRunner)
+                        .catch((error) => {
+                            // informative log about migration failure
+                            this.dataSource.logger.logMigration(
+                                `Migration "${migration.name}" failed, error: ${error?.message}`,
+                            )
+                            throw error
+                        })
+                        .then(async () => {
+                            // now when migration is executed we need to insert record about it into the database
+                            await this.insertExecutedMigration(
+                                queryRunner,
+                                migration,
+                            )
+                            // commit transaction if we started it
+                            if (
+                                migration.transaction &&
+                                transactionStartedByUs
+                            ) {
+                                await queryRunner.commitTransaction()
+                                await queryRunner.afterMigration()
+                            }
+                        })
+                        .then(() => {
+                            // informative log about migration success
+                            successMigrations.push(migration)
+                            this.dataSource.logger.logSchemaBuild(
+                                `Migration ${migration.name} has been ${
+                                    this.fake ? "(fake) " : ""
+                                }executed successfully.`,
+                            )
+                        })
+                } finally {
+                    if (runsWithoutTransaction)
+                        await queryRunner.afterMigration()
+                }
             }
 
             // commit transaction if we started it
