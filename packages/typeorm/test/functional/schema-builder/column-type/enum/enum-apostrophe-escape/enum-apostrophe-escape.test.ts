@@ -78,8 +78,9 @@ describe("schema builder > column type > enum > simple-enum apostrophe escape", 
         Promise.all(
             dataSources.map(async (dataSource) => {
                 const queryRunner = dataSource.createQueryRunner()
-                const table = await queryRunner.getTable("simple_example")
-                await queryRunner.release()
+                const table = await queryRunner
+                    .getTable("simple_example")
+                    .finally(() => queryRunner.release())
                 expect(
                     table!.findColumnByName("clothing")!.enum,
                 ).to.have.members(Object.values(Clothing))
