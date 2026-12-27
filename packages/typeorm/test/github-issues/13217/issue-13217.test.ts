@@ -31,11 +31,12 @@ const Tag = new EntitySchema<any>({
         value: { type: Number },
     },
     relations: {
+        // The owning side (Post.tags) declares the join table; declaring it on
+        // both sides overwrites the junction metadata and reverses its columns.
         posts: {
             type: "many-to-many",
             target: "post",
-            joinTable: { name: "post_tags_tag" },
-            inverseSide: "tags",
+            inverseSide: "posts",
         },
     },
 })
