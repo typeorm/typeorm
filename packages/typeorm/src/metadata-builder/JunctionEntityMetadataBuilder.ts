@@ -192,16 +192,10 @@ export class JunctionEntityMetadataBuilder {
             },
         )
 
-        const sharedColumnNames = this.collectSharedColumnNames(
+        const sharedColumns = this.resolveDuplicatedColumns(
             joinTable,
             junctionColumns,
             inverseJunctionColumns,
-        )
-
-        this.changeDuplicatedColumnNames(
-            junctionColumns,
-            inverseJunctionColumns,
-            sharedColumnNames,
         )
 
         // set junction table columns
@@ -210,7 +204,7 @@ export class JunctionEntityMetadataBuilder {
         entityMetadata.ownColumns = [
             ...junctionColumns,
             ...inverseJunctionColumns.filter(
-                (column) => !sharedColumnNames.has(column.propertyName),
+                (column) => !sharedColumns.has(column),
             ),
         ]
         junctionColumns.forEach((column) => {
@@ -219,8 +213,7 @@ export class JunctionEntityMetadataBuilder {
         inverseJunctionColumns.forEach((column) => {
             column.relationMetadata = relation
             // a shared column is not in ownColumns, so nothing else builds it
-            if (sharedColumnNames.has(column.propertyName))
-                column.build(this.dataSource)
+            if (sharedColumns.has(column)) column.build(this.dataSource)
         })
 
         // create junction table foreign keys
@@ -408,49 +401,69 @@ export class JunctionEntityMetadataBuilder {
     }
 
     /**
-     * Collects column names that are explicitly set on both sides of the join table.
-     * Such a column is created once and belongs to both foreign keys.
+     * Renames columns that have the same name on both sides of the join table.
+     * A name that is explicitly set on both sides is kept, unless another column uses it.
      *
      * @param joinTable
      * @param junctionColumns
      * @param inverseJunctionColumns
+     * @returns columns that are created once and belong to both foreign keys
      */
-    protected collectSharedColumnNames(
+    protected resolveDuplicatedColumns(
         joinTable: JoinTableMetadataArgs,
         junctionColumns: ColumnMetadata[],
         inverseJunctionColumns: ColumnMetadata[],
-    ): Set<string> {
-        const sharedColumnNames = new Set<string>()
-        joinTable.joinColumns?.forEach(({ name }) => {
-            if (
-                name &&
-                joinTable.inverseJoinColumns?.some(
-                    (inverseJoinColumn) => inverseJoinColumn.name === name,
-                )
-            )
-                sharedColumnNames.add(name)
-        })
+    ): Set<ColumnMetadata> {
+        const allColumns = [...junctionColumns, ...inverseJunctionColumns]
+        const inverseNames = new Set(
+            joinTable.inverseJoinColumns?.map(({ name }) => name),
+        )
+        const explicitPairs = (joinTable.joinColumns ?? [])
+            .filter(({ name }) => name && inverseNames.has(name))
+            .map(({ name }) => ({
+                name: name!,
+                columns: allColumns.filter(
+                    (column) => column.propertyName === name,
+                ),
+            }))
+            .filter(({ columns }) => columns.length === 2)
+
+        this.changeDuplicatedColumnNames(
+            junctionColumns,
+            inverseJunctionColumns,
+        )
+
+        // a generated name or suffix can take the explicit name
+        const sharedPairs = explicitPairs.filter(({ name }) =>
+            allColumns.every((column) => column.propertyName !== name),
+        )
+
+        const sharedColumns = new Set(
+            sharedPairs.flatMap(({ columns }) => columns),
+        )
 
         // if every column was shared, a row could only link entities with the same key
-        const isEveryColumnShared = [
-            ...junctionColumns,
-            ...inverseJunctionColumns,
-        ].every((column) => sharedColumnNames.has(column.propertyName))
+        if (sharedColumns.size === allColumns.length) return new Set()
 
-        return isEveryColumnShared ? new Set() : sharedColumnNames
+        sharedPairs.forEach(({ name, columns }) =>
+            columns.forEach((column) => {
+                column.propertyName = name
+                column.givenDatabaseName = name
+            }),
+        )
+
+        return sharedColumns
     }
 
     protected changeDuplicatedColumnNames(
         junctionColumns: ColumnMetadata[],
         inverseJunctionColumns: ColumnMetadata[],
-        sharedColumnNames: Set<string>,
     ) {
         junctionColumns.forEach((junctionColumn) => {
             inverseJunctionColumns.forEach((inverseJunctionColumn) => {
                 if (
                     junctionColumn.givenDatabaseName ===
-                        inverseJunctionColumn.givenDatabaseName &&
-                    !sharedColumnNames.has(junctionColumn.propertyName)
+                    inverseJunctionColumn.givenDatabaseName
                 ) {
                     const junctionColumnName =
                         this.dataSource.namingStrategy.joinTableColumnDuplicationPrefix(

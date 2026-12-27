@@ -43,9 +43,8 @@ describe("relations > join table with a column shared by both foreign keys", () 
     it("should create the shared column once and use it in both foreign keys", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
-                const queryRunner = dataSource.createQueryRunner()
+                await using queryRunner = dataSource.createQueryRunner()
                 const table = await queryRunner.getTable("user_groups")
-                await queryRunner.release()
 
                 expect(
                     table!.columns.map((column) => column.name),
@@ -164,6 +163,38 @@ describe("relations > join table with a column shared by both foreign keys", () 
                 "userTenantId_1",
                 "userId_1",
                 "userTenantId_2",
+                "userId_2",
+            ])
+        }))
+
+    it("should not share a column when a generated name on the inverse side is the same", () =>
+        dataSources.forEach((dataSource) => {
+            expect(
+                dataSource
+                    .getMetadata("user_owned_groups")
+                    .columns.map((column) => column.databaseName),
+            ).to.have.members(["groupId_1", "user_id", "groupId_2", "groupId"])
+        }))
+
+    it("should not share a column when a generated name on the owner side is the same", () =>
+        dataSources.forEach((dataSource) => {
+            expect(
+                dataSource
+                    .getMetadata("user_muted_groups")
+                    .columns.map((column) => column.databaseName),
+            ).to.have.members(["userId_1", "userId", "userId_2", "group_id"])
+        }))
+
+    it("should not share a column when a generated suffix makes another name the same", () =>
+        dataSources.forEach((dataSource) => {
+            expect(
+                dataSource
+                    .getMetadata("user_blocked_users")
+                    .columns.map((column) => column.databaseName),
+            ).to.have.members([
+                "userId_2_1",
+                "userId_1",
+                "userId_2_2",
                 "userId_2",
             ])
         }))

@@ -46,4 +46,49 @@ export class User {
     @ManyToMany(() => User)
     @JoinTable({ name: "user_followers", synchronize: false })
     followers: User[]
+
+    @ManyToMany(() => Group)
+    @JoinTable({
+        name: "user_owned_groups",
+        synchronize: false,
+        joinColumns: [
+            { name: "groupId", referencedColumnName: "tenantId" },
+            { name: "user_id", referencedColumnName: "id" },
+        ],
+        inverseJoinColumns: [
+            { name: "groupId", referencedColumnName: "tenantId" },
+            { referencedColumnName: "id" },
+        ],
+    })
+    ownedGroups: Group[]
+
+    @ManyToMany(() => Group)
+    @JoinTable({
+        name: "user_muted_groups",
+        synchronize: false,
+        joinColumns: [
+            { name: "userId", referencedColumnName: "tenantId" },
+            { referencedColumnName: "id" },
+        ],
+        inverseJoinColumns: [
+            { name: "userId", referencedColumnName: "tenantId" },
+            { name: "group_id", referencedColumnName: "id" },
+        ],
+    })
+    mutedGroups: Group[]
+
+    @ManyToMany(() => User)
+    @JoinTable({
+        name: "user_blocked_users",
+        synchronize: false,
+        joinColumns: [
+            { name: "userId_2", referencedColumnName: "tenantId" },
+            { referencedColumnName: "id" },
+        ],
+        inverseJoinColumns: [
+            { name: "userId_2", referencedColumnName: "tenantId" },
+            { referencedColumnName: "id" },
+        ],
+    })
+    blockedUsers: User[]
 }

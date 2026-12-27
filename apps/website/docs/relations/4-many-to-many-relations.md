@@ -109,7 +109,7 @@ export class User {
 The `user_groups` table has three columns, `tenant_id`, `user_id` and `group_id`, and `tenant_id` is part of both foreign keys.
 Both entities must have the same value in the shared column. TypeORM does not check this, and linking a user to a group of another tenant can store the link under the wrong tenant.
 
-At least one column must differ between the two sides. If all the names are the same, or if a name is not set on both sides, the duplicated columns get the `_1` and `_2` suffixes. To keep two separate columns, give them different names, such as `tenant_id_1` and `tenant_id_2`.
+At least one column must differ between the two sides. If all the names are the same, if a name is not set on both sides, or if another column takes the same name, the duplicated columns get the `_1` and `_2` suffixes. To keep two separate columns, give them different names, such as `tenant_id_1` and `tenant_id_2`.
 
 ## Saving many-to-many relations
 
