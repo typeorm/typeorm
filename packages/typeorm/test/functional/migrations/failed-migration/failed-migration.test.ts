@@ -56,6 +56,32 @@ describe("migrations > failed migration", () => {
                     await expectForeignKeysEnforced(dataSource)
                 }),
             ))
+
+        for (const event of [
+            "beforeTransactionStart",
+            "afterTransactionStart",
+        ] as const) {
+            it(`keeps foreign keys enforced when ${event} throws (transaction: ${transaction})`, () =>
+                Promise.all(
+                    dataSources.map(async (dataSource) => {
+                        const subscriber = {
+                            [event]: () => {
+                                throw new Error(`${event} failed`)
+                            },
+                        }
+                        dataSource.subscribers.push(subscriber)
+                        try {
+                            await dataSource
+                                .runMigrations({ transaction })
+                                .should.be.rejectedWith(`${event} failed`)
+                        } finally {
+                            dataSource.subscribers.pop()
+                        }
+
+                        await expectForeignKeysEnforced(dataSource)
+                    }),
+                ))
+        }
     }
 
     it("keeps foreign keys enforced when reverting a migration fails", () =>

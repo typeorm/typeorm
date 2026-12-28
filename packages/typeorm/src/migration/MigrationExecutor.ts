@@ -318,14 +318,17 @@ export class MigrationExecutor {
 
         // start transaction if its not started yet
         let transactionStartedByUs = false
-        if (this.transaction === "all" && !queryRunner.isTransactionActive) {
-            await queryRunner.beforeMigration()
-            await queryRunner.startTransaction()
-            transactionStartedByUs = true
-        }
-
-        // run all pending migrations in a sequence
         try {
+            if (
+                this.transaction === "all" &&
+                !queryRunner.isTransactionActive
+            ) {
+                await queryRunner.beforeMigration()
+                transactionStartedByUs = true
+                await queryRunner.startTransaction()
+            }
+
+            // run all pending migrations in a sequence
             for (const migration of pendingMigrations) {
                 if (this.fake) {
                     // directly insert migration record into the database if it is fake
@@ -337,8 +340,8 @@ export class MigrationExecutor {
 
                 if (migration.transaction && !queryRunner.isTransactionActive) {
                     await queryRunner.beforeMigration()
-                    await queryRunner.startTransaction()
                     transactionStartedByUs = true
+                    await queryRunner.startTransaction()
                 }
 
                 await migration
