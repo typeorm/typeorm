@@ -290,10 +290,10 @@ export class DriverUtils {
         const username =
             colonIndex === -1 ? credentials : credentials.slice(0, colonIndex)
 
-        // credentials missing from the url stay undefined so that they do not
-        // replace the ones given as separate options
+        // An empty username is explicit. Only a missing password should
+        // fall back to the separate option here.
         return {
-            username: username ? decodeURIComponent(username) : undefined,
+            username: decodeURIComponent(username),
             password:
                 colonIndex === -1
                     ? undefined

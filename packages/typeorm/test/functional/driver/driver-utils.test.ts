@@ -48,6 +48,9 @@ describe("DriverUtils", () => {
                 it("should keep the username and password options", () => {
                     const result = DriverUtils[method]({
                         url: "protocol://host:1234/database",
+                        host: "other-host",
+                        port: 5432,
+                        database: "other-database",
                         username: "username",
                         password: "password",
                     })
@@ -84,6 +87,19 @@ describe("DriverUtils", () => {
                     expect(result).to.include({
                         username: "url-username",
                         password: "url-p@ss",
+                    })
+                })
+
+                it("should prefer an explicitly empty username in the url", () => {
+                    const result = DriverUtils[method]({
+                        url: "protocol://:url-password@host/database",
+                        username: "username",
+                        password: "password",
+                    })
+
+                    expect(result).to.include({
+                        username: "",
+                        password: "url-password",
                     })
                 })
 
