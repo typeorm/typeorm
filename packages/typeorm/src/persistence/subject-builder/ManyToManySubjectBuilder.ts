@@ -167,7 +167,7 @@ export class ManyToManySubjectBuilder {
             // by example: find post's category in the database post's categories
             const relatedEntityExistInDatabase = databaseRelatedEntityIds.find(
                 (databaseRelatedEntityRelationId) => {
-                    return OrmUtils.compareIds(
+                    return relation.inverseEntityMetadata.compareEntityIdMaps(
                         databaseRelatedEntityRelationId,
                         relatedEntityRelationIdMap,
                     )
@@ -239,7 +239,7 @@ export class ManyToManySubjectBuilder {
             (existRelationId) => {
                 return !changedInverseEntityRelationIds.find(
                     (changedRelationId) => {
-                        return OrmUtils.compareIds(
+                        return relation.inverseEntityMetadata.compareEntityIdMaps(
                             changedRelationId,
                             existRelationId,
                         )

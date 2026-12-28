@@ -526,6 +526,21 @@ export class ColumnMetadata {
     // ---------------------------------------------------------------------
 
     /**
+     * Indicates if the database stores values of this column as UUIDs, and not as strings.
+     * The case of such values doesn't matter: databases can return it differently than it was saved.
+     */
+    hasNativeUuidType(): boolean {
+        if (this.type !== "uuid" && this.type !== "uniqueidentifier")
+            return false
+
+        const driver = this.entityMetadata.dataSource.driver
+        if (driver.options.type === "mongodb") return false
+
+        const type = driver.normalizeType(this)
+        return type === "uuid" || type === "uniqueidentifier"
+    }
+
+    /**
      * Creates entity id map from the given entity ids array.
      *
      * @param value

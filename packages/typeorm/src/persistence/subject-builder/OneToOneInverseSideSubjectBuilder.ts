@@ -1,5 +1,4 @@
 import { Subject } from "../Subject"
-import { OrmUtils } from "../../util/OrmUtils"
 import type { ObjectLiteral } from "../../common/ObjectLiteral"
 import type { RelationMetadata } from "../../metadata/RelationMetadata"
 
@@ -156,7 +155,10 @@ export class OneToOneInverseSideSubjectBuilder {
         // by example: find our post if its already bind to category in the database and its not equal to what user tries to set
         const areRelatedIdEqualWithDatabase =
             relatedEntityDatabaseRelationId &&
-            OrmUtils.compareIds(relationIdMap, relatedEntityDatabaseRelationId)
+            relation.inverseEntityMetadata.compareEntityIdMaps(
+                relationIdMap,
+                relatedEntityDatabaseRelationId,
+            )
 
         // if they aren't equal it means its a new relation and we need to "bind" them
         // by example: this will tell category to insert into its post relation our post we are working with

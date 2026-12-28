@@ -222,6 +222,16 @@ export class SubjectChangedColumnsComputer {
                     }
                 } else {
                     if (normalizedValue === databaseValue) return
+
+                    // the case of values doesn't matter if they are stored as UUIDs
+                    if (
+                        typeof normalizedValue === "string" &&
+                        typeof databaseValue === "string" &&
+                        normalizedValue.toLowerCase() ===
+                            databaseValue.toLowerCase() &&
+                        column.hasNativeUuidType()
+                    )
+                        return
                 }
             }
 
@@ -279,10 +289,11 @@ export class SubjectChangedColumnsComputer {
                     relation.getEntityValue(subject.databaseEntity)
 
                 // if relation ids are equal then we don't need to update anything
-                const areRelatedIdsEqual = OrmUtils.compareIds(
-                    relatedEntityRelationIdMap,
-                    databaseRelatedEntityRelationIdMap,
-                )
+                const areRelatedIdsEqual =
+                    relation.inverseEntityMetadata.compareEntityIdMaps(
+                        relatedEntityRelationIdMap,
+                        databaseRelatedEntityRelationIdMap,
+                    )
                 if (areRelatedIdsEqual) {
                     return
                 } else {

@@ -1,5 +1,4 @@
 import { Subject } from "../Subject"
-import { OrmUtils } from "../../util/OrmUtils"
 import type { ObjectLiteral } from "../../common/ObjectLiteral"
 import { EntityMetadata } from "../../metadata/EntityMetadata"
 import type { RelationMetadata } from "../../metadata/RelationMetadata"
@@ -139,7 +138,7 @@ export class OneToManySubjectBuilder {
             const relationIdInDatabaseSubjectRelation =
                 relatedEntityDatabaseRelationIds.find(
                     (relatedDatabaseEntityRelationId) => {
-                        return OrmUtils.compareIds(
+                        return relation.inverseEntityMetadata.compareEntityIdMaps(
                             relationIdMap,
                             relatedDatabaseEntityRelationId,
                         )
@@ -176,7 +175,9 @@ export class OneToManySubjectBuilder {
             // what exist in this array and does not exist in the database are newly inserted relations
             // what does not exist in this array, but exist in the database are removed relations
             // removed relations are set to null from inverse side of relation
-            relatedPersistedEntityRelationIds.push(relationIdMap)
+            relatedPersistedEntityRelationIds.push(
+                relationIdInDatabaseSubjectRelation ?? relationIdMap,
+            )
         })
 
         // find what related entities were added and what were removed based on difference between what we save and what database has
