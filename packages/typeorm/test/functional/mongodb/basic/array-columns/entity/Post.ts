@@ -1,6 +1,7 @@
 import { ObjectId } from "mongodb"
 import { Column, Entity, ObjectIdColumn } from "../../../../../../src"
 import { Counters } from "./Counters"
+import { Gallery } from "./Gallery"
 
 @Entity()
 export class Post {
@@ -27,4 +28,7 @@ export class Post {
 
     @Column(() => Counters, { array: true })
     other2: Counters[]
+
+    @Column(() => Gallery)
+    gallery: Gallery
 }

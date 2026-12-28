@@ -9,6 +9,7 @@ import { Post } from "./entity/Post"
 import { Counters } from "./entity/Counters"
 import { expect } from "chai"
 import { Color } from "./entity/Color"
+import { Gallery, Image } from "./entity/Gallery"
 
 describe("mongodb > array columns", () => {
     let dataSources: DataSource[]
@@ -141,6 +142,86 @@ describe("mongodb > array columns", () => {
                 loadedUpdatedPost.other1[0].text.should.be.equal("other")
                 loadedUpdatedPost.other1[0].color.should.be.instanceOf(Color)
                 loadedUpdatedPost.other1[0].color.name.should.be.equal("red")
+            }),
+        ))
+
+    // GitHub issue #10391
+    it("should save embedded arrays of entities created from plain objects", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const postRepository = dataSource.getRepository(Post)
+
+                const post = postRepository.create({
+                    title: "Post",
+                    counters: [
+                        { likes: 1, text: "number #1", color: { name: "red" } },
+                        { likes: 2, text: "number #2" },
+                    ],
+                    other1: [],
+                    gallery: {
+                        name: "Gallery",
+                        images: [
+                            { url: "a.png", colors: [{ name: "blue" }] },
+                            { url: "b.png", colors: [] },
+                        ],
+                    },
+                })
+                expect(post.counters[0]).to.be.instanceOf(Counters)
+                expect(post.counters[0].color).to.be.instanceOf(Color)
+                expect(post.gallery).to.be.instanceOf(Gallery)
+                expect(post.gallery.images[0]).to.be.instanceOf(Image)
+                expect(post.gallery.images[0].colors[0]).to.be.instanceOf(Color)
+                await postRepository.save(post)
+
+                const loadedPost = await postRepository.findOneByOrFail({
+                    title: "Post",
+                })
+                expect(loadedPost.counters).to.have.length(2)
+                expect(loadedPost.counters[0]).to.deep.equal({
+                    likes: 1,
+                    text: "number #1",
+                    color: { name: "red" },
+                })
+                expect(loadedPost.counters[1].text).to.equal("number #2")
+                expect(loadedPost.other1).to.deep.equal([])
+                expect(loadedPost.other2).to.equal(undefined)
+                expect(loadedPost.gallery.name).to.equal("Gallery")
+                expect(loadedPost.gallery.images).to.deep.equal([
+                    { url: "a.png", colors: [{ name: "blue" }] },
+                    { url: "b.png", colors: [] },
+                ])
+            }),
+        ))
+
+    it("should replace embedded arrays when merging", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const postRepository = dataSource.getRepository(Post)
+                const post = await postRepository.save(
+                    postRepository.create({
+                        title: "Post",
+                        counters: [
+                            { likes: 1, text: "number #1" },
+                            { likes: 2, text: "number #2" },
+                        ],
+                        other1: [{ likes: 3, text: "number #3" }],
+                    }),
+                )
+
+                postRepository.merge(post, {
+                    counters: [{ likes: 4, text: "number #4" }],
+                })
+                await postRepository.save(post)
+
+                const loadedPost = await postRepository.findOneByOrFail({
+                    title: "Post",
+                })
+                expect(
+                    loadedPost.counters.map(({ likes }) => likes),
+                ).to.deep.equal([4])
+                expect(
+                    loadedPost.other1.map(({ likes }) => likes),
+                ).to.deep.equal([3])
             }),
         ))
 

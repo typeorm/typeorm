@@ -1,3 +1,4 @@
+import type { EmbeddedMetadata } from "../../metadata/EmbeddedMetadata"
 import type { EntityMetadata } from "../../metadata/EntityMetadata"
 import type { ObjectLiteral } from "../../common/ObjectLiteral"
 import { ObjectUtils } from "../../util/ObjectUtils"
@@ -53,10 +54,21 @@ export class PlainObjectToNewEntityTransformer {
 
         // copy regular column properties from the given object
         metadata.nonVirtualColumns.forEach((column) => {
+            // columns of embedded arrays have a value for each item, they are copied below
+            if (
+                column.embeddedMetadata?.embeddedMetadataTree.some(
+                    (embedded) => embedded.isArray,
+                )
+            )
+                return
+
             const objectColumnValue = column.getEntityValue(object)
             if (objectColumnValue !== undefined)
                 column.setEntityValue(entity, objectColumnValue)
         })
+
+        // copy embedded arrays from the given object
+        this.copyEmbeddedArrays(entity, object, metadata.embeddeds)
 
         // // copy relation properties from the given object
         if (metadata.relations.length) {
@@ -143,5 +155,72 @@ export class PlainObjectToNewEntityTransformer {
                 }
             })
         }
+    }
+
+    /**
+     * Copies all embedded arrays, including the ones which are nested in other embeddeds.
+     *
+     * @param target
+     * @param object
+     * @param embeddeds
+     */
+    private copyEmbeddedArrays(
+        target: ObjectLiteral,
+        object: ObjectLiteral,
+        embeddeds: EmbeddedMetadata[],
+    ): void {
+        embeddeds.forEach((embedded) => {
+            const value = object[embedded.propertyName]
+            if (embedded.isArray) {
+                if (Array.isArray(value))
+                    target[embedded.propertyName] = this.createEmbedded(
+                        value,
+                        embedded,
+                    )
+            } else if (
+                ObjectUtils.isObject(value) &&
+                this.hasEmbeddedArrays(embedded)
+            ) {
+                target[embedded.propertyName] ??= embedded.create()
+                this.copyEmbeddedArrays(
+                    target[embedded.propertyName],
+                    value,
+                    embedded.embeddeds,
+                )
+            }
+        })
+    }
+
+    private hasEmbeddedArrays(embedded: EmbeddedMetadata): boolean {
+        return embedded.embeddeds.some(
+            (child) => child.isArray || this.hasEmbeddedArrays(child),
+        )
+    }
+
+    /**
+     * Creates the embedded object of the given value, or an array of them.
+     *
+     * @param value
+     * @param embedded
+     */
+    private createEmbedded(value: any, embedded: EmbeddedMetadata): any {
+        if (Array.isArray(value))
+            return value.map((item) => this.createEmbedded(item, embedded))
+        if (!ObjectUtils.isObject(value)) return value
+
+        const object: ObjectLiteral = value
+        const result = embedded.create()
+        embedded.columns.forEach(({ propertyName, isVirtual }) => {
+            if (!isVirtual && object[propertyName] !== undefined)
+                result[propertyName] = object[propertyName]
+        })
+        embedded.embeddeds.forEach((child) => {
+            if (object[child.propertyName] !== undefined)
+                result[child.propertyName] = this.createEmbedded(
+                    object[child.propertyName],
+                    child,
+                )
+        })
+        return result
     }
 }
