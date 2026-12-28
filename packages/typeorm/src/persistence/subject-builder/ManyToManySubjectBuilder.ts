@@ -1,5 +1,7 @@
 import { Subject } from "../Subject"
+import { ObjectUtils } from "../../util/ObjectUtils"
 import { OrmUtils } from "../../util/OrmUtils"
+import { isUint8Array } from "../../util/Uint8ArrayUtils"
 import type { ObjectLiteral } from "../../common/ObjectLiteral"
 import type { RelationMetadata } from "../../metadata/RelationMetadata"
 
@@ -128,6 +130,13 @@ export class ManyToManySubjectBuilder {
         // if value set to null its equal if we set it to empty array - all items must be removed from the database
         relatedEntities ??= []
         if (!Array.isArray(relatedEntities)) return
+
+        // related entities can be just their ids, for example if they were loaded using "loadRelationIds"
+        relatedEntities = relatedEntities.map((relatedEntity) =>
+            relatedEntity === null || relatedEntity === undefined
+                ? relatedEntity
+                : this.ensureRelatedEntityIdMap(relation, relatedEntity),
+        )
 
         // from all related entities find only those which aren't found in the db - for them we will create operation subjects
         relatedEntities.forEach((relatedEntity) => {
@@ -262,6 +271,30 @@ export class ManyToManySubjectBuilder {
             })
             this.subjects.push(junctionSubject)
         })
+    }
+
+    /**
+     * Ensures that the given related entity is an object.
+     * If it is just an id, creates an id map with the column the junction table refers to.
+     *
+     * @param relation
+     * @param relatedEntity
+     */
+    protected ensureRelatedEntityIdMap(
+        relation: RelationMetadata,
+        relatedEntity: any,
+    ): ObjectLiteral {
+        if (ObjectUtils.isObject(relatedEntity) && !isUint8Array(relatedEntity))
+            return relatedEntity
+
+        const junctionMetadata = relation.junctionEntityMetadata!
+        const columns = relation.isOwning
+            ? junctionMetadata.inverseColumns
+            : junctionMetadata.ownerColumns
+
+        return columns.length === 1
+            ? columns[0].referencedColumn!.createValueMap(relatedEntity)
+            : relation.inverseEntityMetadata.ensureEntityIdMap(relatedEntity)
     }
 
     /**

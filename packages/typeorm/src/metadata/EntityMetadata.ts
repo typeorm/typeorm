@@ -21,6 +21,7 @@ import type { ClosureTreeOptions } from "./types/ClosureTreeOptions"
 import { EntityPropertyNotFoundError } from "../error/EntityPropertyNotFoundError"
 import { ObjectUtils } from "../util/ObjectUtils"
 import { shorten } from "../util/StringUtils"
+import { isUint8Array } from "../util/Uint8ArrayUtils"
 import type { SelectQueryBuilder } from "../query-builder/SelectQueryBuilder"
 import type { QueryRunner } from "../query-runner/QueryRunner"
 
@@ -634,7 +635,7 @@ export class EntityMetadata {
      * @param id
      */
     ensureEntityIdMap(id: any): ObjectLiteral {
-        if (ObjectUtils.isObject(id)) return id
+        if (ObjectUtils.isObject(id) && !isUint8Array(id)) return id
 
         if (this.hasMultiplePrimaryKeys)
             throw new CannotCreateEntityIdMapError(this, id)

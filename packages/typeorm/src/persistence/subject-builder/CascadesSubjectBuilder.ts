@@ -1,6 +1,7 @@
 import { Subject } from "../Subject"
 import type { ObjectLiteral } from "../../common/ObjectLiteral"
 import { ObjectUtils } from "../../util/ObjectUtils"
+import { isUint8Array } from "../../util/Uint8ArrayUtils"
 
 /**
  * Finds all cascade operations of the given subject and cascade operations of the found cascaded subjects,
@@ -61,7 +62,11 @@ export class CascadesSubjectBuilder {
 
                 // if relation entity is just a relation id set (for example post.tag = 1)
                 // then we don't really need to check cascades since there is no object to insert or update
-                if (!ObjectUtils.isObject(relationEntity)) return
+                if (
+                    !ObjectUtils.isObject(relationEntity) ||
+                    isUint8Array(relationEntity)
+                )
+                    return
 
                 // if we already has this entity in list of operated subjects then skip it to avoid recursion
                 const alreadyExistRelationEntitySubject =
