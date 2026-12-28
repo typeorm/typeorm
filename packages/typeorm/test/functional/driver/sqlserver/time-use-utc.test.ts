@@ -146,5 +146,36 @@ for (const useUTC of [true, false]) {
                     expect(foundShift?.id).to.equal(shift.id)
                 }),
             ))
+
+        it("should leave a date and time string in a find condition to the mssql client", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    await dataSource.query(
+                        `INSERT INTO "shift" ("startsAt") VALUES ('08:15:30'), ('10:15:30')`,
+                    )
+
+                    // 08:15:30 in the time zone the client uses
+                    const startsAt = useUTC
+                        ? "2026-06-01T08:15:30.000Z"
+                        : "2026-06-01T02:45:30.000Z"
+                    const shifts = await dataSource.manager.findBy(Shift, {
+                        startsAt,
+                    })
+                    expect(shifts.map((shift) => shift.startsAt)).to.deep.equal(
+                        ["08:15:30"],
+                    )
+                }),
+            ))
+
+        it("should refuse an invalid time string in a find condition", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    for (const startsAt of ["", "25:00", "08:15:30 PM"]) {
+                        await expect(
+                            dataSource.manager.findBy(Shift, { startsAt }),
+                        ).to.be.rejectedWith("Invalid time")
+                    }
+                }),
+            ))
     })
 }
