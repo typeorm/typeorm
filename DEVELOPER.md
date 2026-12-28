@@ -71,10 +71,11 @@ pnpm install
 ```
 
 This installs every project in the workspace: the packages under `packages/`
-(including `typeorm` itself, in `packages/typeorm`) and the `playground` example.
+(including `typeorm` itself, in `packages/typeorm`) and the apps under `apps/`
+(the `apps/playground` example and the documentation site in `apps/website`).
 The repository root is the workspace root and is not a published package.
 
-`packages/legacy-naming-strategies` and `playground` depend on `typeorm`. Its manifest sets
+`packages/legacy-naming-strategies` and `apps/playground` depend on `typeorm`. Its manifest sets
 `publishConfig.directory` to `build/package`, so pnpm links them to the build
 output rather than to the source tree. Until you have run `pnpm run package`
 (see [Building](#building)), that link points at a directory that does not
@@ -201,31 +202,22 @@ To run your tests you need the Database Management Systems (DBMS) installed on y
 
 TypeORM maintains two active branches:
 
-| Branch   | npm dist-tag (release) | npm dist-tag (nightly) | Purpose         |
-| -------- | ---------------------- | ---------------------- | --------------- |
-| `master` | `latest`               | `dev`                  | v1.x (stable)   |
-| `v0`     | `legacy`               | `nightly`              | v0.3.x (legacy) |
+| Branch   | npm dist-tag (release) | npm dist-tag (nightly) | Purpose               |
+| -------- | ---------------------- | ---------------------- | --------------------- |
+| `master` | `latest`               | `dev`                  | Current stable (v1.x) |
+| `v0`     | `legacy`               |                        | Old stable (v0.3.x)   |
 
 Publishing is handled by the `publish-package.yml` workflow using npm trusted publishing (OIDC). No npm tokens are needed.
 
 ### Stable release
 
-1. Create a branch from the target branch (e.g. `release-0.3.32` from `v0`, or `release-1.1.1` from `master`).
-2. Update the version in `package.json`.
+1. Create a branch from the target branch (e.g. `release-0.3.32` from `v0`, or `release-1.2.0` from `master`).
+2. Update the version in `package.json` and in `packages/typeorm/package.json`. Other packages need to have their versions bumped up independently in their `packages/*/package.json` on a case-by-case basis.
 3. Run `pnpm run changelog` to generate the changelog.
-4. Commit the changes and create a pull request targeting the release branch.
-5. Once merged, create a GitHub Release with a matching tag (e.g. `0.3.32` or `1.1.1`).
+4. Commit the changes and create a pull request targeting the release branch: `chore: prepare release 1.2.0`
+5. Once merged, create a matching tag (e.g. `1.2.0`) and a GitHub release.
 6. The workflow triggers on the `release: published` event and publishes to npm. The dist-tag is determined automatically: `latest` if the version is greater than the current latest on npm, otherwise `legacy`.
-
-### Pre-release (v1.0)
-
-1. Create a branch from `master` (e.g. `release-1.0.0-alpha.2`).
-2. Update the version in `package.json` (use a prerelease identifier, e.g. `1.0.0-alpha.2`).
-3. Run `pnpm run changelog` to generate the changelog.
-4. Commit the changes and create a pull request targeting `master`.
-5. Once merged, create a GitHub Release from `master` with a matching tag and mark it as a **pre-release**.
-6. The workflow publishes to npm with the `next` dist-tag (any version containing a prerelease identifier like `-alpha` or `-beta` is automatically tagged `next`).
 
 ### Nightly builds
 
-Nightly versions are published automatically at 02:00 UTC for both `master` and `v0` when there have been commits since the last published nightly. They can also be triggered manually via workflow dispatch. Nightlies are tagged `dev` (master) and `nightly` (v0) on npm.
+Nightly versions are published automatically at 02:00 UTC for `master`. Each package (`typeorm`, `@typeorm/codemod`, `@typeorm/legacy-naming-strategies`) gets a nightly only when its directory, tests aside, has changed since its last published nightly. They can also be triggered manually via workflow dispatch. Nightlies are tagged `dev` (master) and `nightly` (v0) on npm.

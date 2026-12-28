@@ -9,7 +9,6 @@ export default defineConfig([
     globalIgnores([
         "coverage/**",
         "dist/**",
-        "examples/**",
         "node_modules/**",
         "test/**/fixtures/**",
     ]),

@@ -13,11 +13,16 @@ defaults:
   run:
     working-directory: packages/typeorm
 
+permissions:
+  contents: read
+
 jobs:
   better-sqlite3:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-node
         with:
           node-version: ${{ inputs.node-version }}
@@ -31,7 +36,7 @@ jobs:
           name: better-sqlite3-node-${{ inputs.node-version }}-linux
 
   cockroachdb:
-    if: ${{ inputs.node-version >= 24 }}
+    if: ${{ inputs.node-version >= 26 }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -53,6 +58,8 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-node
         with:
           node-version: ${{ inputs.node-version }}
@@ -78,11 +85,13 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mongodb:
-        image: mongo:8.2.5
+        image: mongo:9.0.8
         ports:
           - "27017:27017"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-node
         with:
           node-version: ${{ inputs.node-version }}
@@ -108,6 +117,8 @@ jobs:
           MSSQL_PID: Express
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-node
         with:
           node-version: ${{ inputs.node-version }}
@@ -133,7 +144,7 @@ jobs:
           MYSQL_PASSWORD: password
           MYSQL_DATABASE: typeorm
       mariadb:
-        image: mariadb:10.11.16
+        image: mariadb:10.11.19
         ports:
           - "3307:3306"
         env:
@@ -143,6 +154,8 @@ jobs:
           MYSQL_DATABASE: typeorm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-node
         with:
           node-version: ${{ inputs.node-version }}
@@ -164,7 +177,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mysql:
-        image: mysql:9.5.0
+        image: mysql:26.10.0
         ports:
           - "3306:3306"
         env:
@@ -173,7 +186,7 @@ jobs:
           MYSQL_PASSWORD: password
           MYSQL_DATABASE: typeorm
       mariadb:
-        image: mariadb:12.2.2
+        image: mariadb:13.0.2
         ports:
           - "3307:3306"
         env:
@@ -183,6 +196,8 @@ jobs:
           MYSQL_DATABASE: typeorm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-node
         with:
           node-version: ${{ inputs.node-version }}
@@ -204,6 +219,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - run: docker compose up oracle --detach
         working-directory: ${{ github.workspace }}
@@ -245,6 +262,8 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-node
         with:
           node-version: ${{ inputs.node-version }}
@@ -261,6 +280,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - run: docker compose up hanaexpress --detach
         working-directory: ${{ github.workspace }}
@@ -283,7 +304,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       spanner:
-        image: roryq/spanner-emulator:latest
+        image: roryq/spanner-emulator@sha256:1461e91b814a15074571be7f1dda38402e46279bec73630fc5fa905a2c551dfc # latest
         ports:
           - "9010:9010"
           - "9020:9020"
@@ -293,6 +314,8 @@ jobs:
           SPANNER_DATABASE_ID: typeorm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-node
         with:
           node-version: ${{ inputs.node-version }}
@@ -309,10 +332,13 @@ jobs:
       - uses: ./.github/actions/upload-coverage
         with:
           name: spanner-node-${{ inputs.node-version }}-linux
+
   sqljs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-node
         with:
           node-version: ${{ inputs.node-version }}
