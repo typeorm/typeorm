@@ -10,6 +10,7 @@ import type {
 } from "jscodeshift"
 import {
     getLocalNamesForImport,
+    getStringValue,
     removeImportSpecifiers,
     removeReExportSpecifiers,
 } from "../ast-helpers"
@@ -66,10 +67,24 @@ const simpleReplacements: Record<string, string> = {
     getMongoRepository: "dataSource.getMongoRepository",
 }
 
+// Position of the connection name argument, which `DataSource` doesn't have
+const connectionNameIndex: Record<string, number> = {
+    getManager: 0,
+    getRepository: 1,
+    getTreeRepository: 1,
+    createQueryBuilder: 2,
+    getMongoManager: 0,
+    getMongoRepository: 1,
+}
+
 const todoHostTypes = new Set([
     "ExpressionStatement",
     "VariableDeclaration",
     "ReturnStatement",
+    "IfStatement",
+    "ForOfStatement",
+    "ThrowStatement",
+    "ExportDefaultDeclaration",
     // Class field initializer — `conn = createConnection()` inside a class
     // body has no enclosing Statement/VariableDeclaration, so the walk
     // must recognise the property itself as a host.
@@ -103,7 +118,6 @@ const rewriteSimpleCall = (
 const annotateFirstDataSourceUsage = (
     root: Collection,
     j: JSCodeshift,
-    hadNamedConnection: boolean,
 ): void => {
     const [firstUsage] = root.find(j.Identifier, { name: "dataSource" }).paths()
     if (!firstUsage) return
@@ -112,15 +126,11 @@ const annotateFirstDataSourceUsage = (
     while (current.parent) {
         const node: Node = current.parent.node
         if (todoHostTypes.has(node.type)) {
-            const messages = [
+            addTodoComment(
+                node,
                 "`dataSource` is not defined — inject or import your DataSource instance",
-            ]
-            if (hadNamedConnection) {
-                messages.push(
-                    'named connections were removed in v1 — if you relied on `getConnection("name")`, wire up a second DataSource and reference it here',
-                )
-            }
-            for (const message of messages) addTodoComment(node, message, j)
+                j,
+            )
             return
         }
         current = current.parent
@@ -137,6 +147,7 @@ export const globalFunctions = (file: FileInfo, api: API) => {
     // know how to rewrite, then replace all matching call-sites in a single
     // pass over `CallExpression` nodes.
     const callReplacements = new Map<string, string>()
+    const connectionNameArgs = new Map<string, number>()
     for (const [funcName, replacement] of Object.entries(simpleReplacements)) {
         for (const localName of getLocalNamesForImport(
             root,
@@ -145,6 +156,7 @@ export const globalFunctions = (file: FileInfo, api: API) => {
             funcName,
         )) {
             callReplacements.set(localName, replacement)
+            connectionNameArgs.set(localName, connectionNameIndex[funcName])
         }
     }
     const getConnectionLocals = getLocalNamesForImport(
@@ -153,8 +165,6 @@ export const globalFunctions = (file: FileInfo, api: API) => {
         "typeorm",
         "getConnection",
     )
-
-    let hasNamedConnection = false
 
     // Build lookup: local-name → manual-removal comment message, so aliased
     // imports like `import { createConnection as cc } from "typeorm"` still
@@ -169,17 +179,6 @@ export const globalFunctions = (file: FileInfo, api: API) => {
         )) {
             manualTodos.set(localName, message)
         }
-    }
-
-    // Rewrites `getConnection()` → `dataSource`, stripping the argument.
-    // Sets `hasNamedConnection` when the call had a named-connection arg.
-    const rewriteGetConnection = (
-        astPath: ASTPath<CallExpression>,
-    ): boolean => {
-        const hadArg = astPath.node.arguments.length > 0
-        j(astPath).replaceWith(j.identifier("dataSource"))
-        if (hadArg) hasNamedConnection = true
-        return true
     }
 
     // Attaches a manual-migration comment to the enclosing statement of
@@ -202,16 +201,40 @@ export const globalFunctions = (file: FileInfo, api: API) => {
         return false
     }
 
+    // Named connections were removed. Drops the argument and notes the name at
+    // the call, because the rewritten code would use the wrong `DataSource`.
+    const removeConnectionName = (
+        astPath: ASTPath<CallExpression>,
+        index: number,
+    ): void => {
+        const args = astPath.node.arguments
+        const connectionName = args[index]
+        if (!connectionName) return
+
+        args.length = index
+        if (getStringValue(connectionName) === "default") return
+
+        const source = j(connectionName).toSource().replace(/\s+/g, " ")
+        attachManualTodo(
+            astPath,
+            `named connections were removed in v1 — this used the connection \`${source}\`, wire up its DataSource and reference it here`,
+        )
+    }
+
     const handleCallSite = (astPath: ASTPath<CallExpression>): void => {
         const callee = astPath.node.callee
         if (callee.type !== "Identifier") return
 
         if (getConnectionLocals.has(callee.name)) {
-            if (rewriteGetConnection(astPath)) hasChanges = true
+            removeConnectionName(astPath, 0)
+            j(astPath).replaceWith(j.identifier("dataSource"))
+            hasChanges = true
             return
         }
 
         const replacement = callReplacements.get(callee.name)
+        const nameIndex = connectionNameArgs.get(callee.name)
+        if (nameIndex !== undefined) removeConnectionName(astPath, nameIndex)
         if (replacement && rewriteSimpleCall(j, astPath, replacement)) {
             hasChanges = true
             return
@@ -241,7 +264,7 @@ export const globalFunctions = (file: FileInfo, api: API) => {
     }
 
     if (hasChanges) {
-        annotateFirstDataSourceUsage(root, j, hasNamedConnection)
+        annotateFirstDataSourceUsage(root, j)
         stats.count.todo(api, name, file)
     }
 
