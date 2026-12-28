@@ -360,15 +360,31 @@ export class Subject {
         const relation = primaryColumn.relationMetadata
         if (!relation) return false
 
+        const parentRelation = this.parentSubjectRelation
+        const isParentType =
+            relation.inverseEntityMetadata === this.parentSubject!.metadata
+        if (!parentRelation?.isOneToMany && !parentRelation?.isOneToOneNotOwner)
+            return isParentType
+
         // this entity has the foreign key, so it is linked by the inverse relation
         // compare paths, because inherited entities have their own relation metadata
-        const parentRelation = this.parentSubjectRelation
-        if (parentRelation?.isOneToMany || parentRelation?.isOneToOneNotOwner)
-            return (
-                relation.propertyPath ===
-                parentRelation.inverseRelation?.propertyPath
-            )
+        if (
+            relation.propertyPath ===
+            parentRelation.inverseRelation?.propertyPath
+        )
+            return true
 
-        return relation.inverseEntityMetadata === this.parentSubject?.metadata
+        // the parent can contain this entity in multiple relations, e.g. if it is linked to itself
+        const isInheritedParentType =
+            relation.inverseEntityMetadata.childEntityMetadatas.includes(
+                this.parentSubject!.metadata,
+            )
+        if (!isParentType && !isInheritedParentType) return false
+        const linked = relation.inverseRelation?.getEntityValue(
+            this.parentSubject!.entity!,
+        )
+        return Array.isArray(linked)
+            ? linked.includes(this.entity)
+            : linked !== undefined && linked === this.entity
     }
 }

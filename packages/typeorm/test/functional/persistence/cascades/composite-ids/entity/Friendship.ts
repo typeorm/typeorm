@@ -22,7 +22,7 @@ export class Friendship {
     @JoinColumn({ name: "personId" })
     person: Person
 
-    @ManyToOne(() => Person)
+    @ManyToOne(() => Person, (person) => person.friendOf)
     @JoinColumn({ name: "friendId" })
     friend: Person
 }

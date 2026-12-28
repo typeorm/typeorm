@@ -110,6 +110,27 @@ describe("persistence > cascades > composite ids", () => {
                         { personId: 1, friendId: 2, description: "new" },
                     ])
                 }))
+
+            it("should update a child which is linked by multiple relations", () =>
+                forEachManager(async (manager) => {
+                    await manager.insert(Friendship, {
+                        personId: 1,
+                        friendId: 1,
+                        description: "old",
+                    })
+                    const friendship = manager.create(Friendship, {
+                        description: "new",
+                    })
+                    await manager.save(target, {
+                        id: 1,
+                        friendships: [friendship],
+                        friendOf: [friendship],
+                    })
+
+                    expect(await manager.find(Friendship)).to.deep.equal([
+                        { personId: 1, friendId: 1, description: "new" },
+                    ])
+                }))
         })
     }
 

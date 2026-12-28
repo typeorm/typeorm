@@ -31,4 +31,9 @@ export class Person {
         cascade: true,
     })
     friendships: Friendship[]
+
+    @OneToMany(() => Friendship, (friendship) => friendship.friend, {
+        cascade: true,
+    })
+    friendOf: Friendship[]
 }
