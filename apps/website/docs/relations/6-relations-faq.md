@@ -259,12 +259,73 @@ export class ActionLog {
 
 ## Avoid circular import errors
 
-Here is an example if you want to define your entities, and you don't want those to cause errors in some environments.
-In this situation we have Action.ts and Person.ts importing each other for a many-to-many relationship.
-We use import type so that we can use the type information without any JavaScript code being generated.
+In a bidirectional relation, the two entity files import each other.
+In ESM projects with `emitDecoratorMetadata` enabled, this can fail while the files are loading:
+
+```text
+ReferenceError: Cannot access 'Person' before initialization
+```
+
+The relation decorator is not the cause, because `() => Person` runs later.
+The error comes from the property type: for `person: Person`, TypeScript emits code that reads the `Person` class as soon as the file loads.
+Whether it fails can depend on which entity is imported first.
+Array properties such as `logs: ActionLog[]` are not affected, because TypeScript emits `Array` for them.
+
+There are two ways to avoid the error.
+
+### Use the `Relation` wrapper type
+
+Wrap the type of every non-array relation property in `Relation`, so that TypeScript no longer emits a reference to the class.
+We recommend this in most cases, because TypeScript still checks the entity passed to the decorator.
 
 ```typescript
-import { Entity, PrimaryColumn, Column, ManyToMany } from "typeorm"
+import {
+    Entity,
+    PrimaryColumn,
+    Column,
+    ManyToOne,
+    type Relation,
+} from "typeorm"
+import { Person } from "./Person"
+
+@Entity()
+export class ActionLog {
+    @PrimaryColumn()
+    id: number
+
+    @Column()
+    date: Date
+
+    @Column()
+    action: string
+
+    @ManyToOne(() => Person, (person) => person.logs)
+    person: Relation<Person>
+}
+```
+
+```typescript
+import { Entity, PrimaryColumn, OneToMany } from "typeorm"
+import { ActionLog } from "./ActionLog"
+
+@Entity()
+export class Person {
+    @PrimaryColumn()
+    id: number
+
+    @OneToMany(() => ActionLog, (actionLog) => actionLog.person)
+    logs: ActionLog[]
+}
+```
+
+The files still import each other, so tools that detect circular imports will continue to report them.
+
+### Use `import type` with the entity name
+
+To remove the circular import itself, import only the type and pass the entity name to the decorator as a string:
+
+```typescript
+import { Entity, PrimaryColumn, Column, ManyToOne } from "typeorm"
 import type { Person } from "./Person"
 
 @Entity()
@@ -278,21 +339,27 @@ export class ActionLog {
     @Column()
     action: string
 
-    @ManyToMany("Person", (person: Person) => person.id)
+    @ManyToOne("Person", (person: Person) => person.logs)
     person: Person
 }
 ```
 
 ```typescript
-import { Entity, PrimaryColumn, ManyToMany } from "typeorm"
-import type { ActionLog } from "./Action"
+import { Entity, PrimaryColumn, OneToMany } from "typeorm"
+import type { ActionLog } from "./ActionLog"
 
 @Entity()
 export class Person {
     @PrimaryColumn()
     id: number
 
-    @ManyToMany("ActionLog", (actionLog: ActionLog) => actionLog.id)
-    log: ActionLog
+    @OneToMany("ActionLog", (actionLog: ActionLog) => actionLog.person)
+    logs: ActionLog[]
 }
 ```
+
+The string must match the class name of the entity, or the table name if you set one explicitly, for example with `@Entity("person")`.
+TypeScript does not check it, so a wrong name only fails when the data source is initialized.
+If your build minifies class names, use explicit table names.
+
+Do not combine `import type` with `() => Person`: a class imported with `import type` does not exist at runtime.

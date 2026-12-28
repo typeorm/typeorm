@@ -256,7 +256,7 @@ module.exports = {
 
 Make sure to add `"type": "module"` in the `package.json` of your project so TypeORM will know to use `import( ... )` on files.
 
-To avoid circular dependency import issues use the `Relation` wrapper type for relation type definitions in entities:
+To avoid errors caused by circular imports, use the `Relation` wrapper type for relation type definitions in entities:
 
 ```typescript
 @Entity()
@@ -266,7 +266,8 @@ export class User {
 }
 ```
 
-Doing this prevents the type of the property from being saved in the transpiled code in the property metadata, preventing circular dependency issues.
+Doing this prevents the type of the property from being saved in the transpiled code in the property metadata.
+The entity files still import each other. To remove the circular import itself, see [Avoid circular import errors](../relations/6-relations-faq.md#avoid-circular-import-errors).
 
 Since the type of the column is already defined using the `@OneToOne` decorator, there's no use of the additional type metadata saved by TypeScript.
 
