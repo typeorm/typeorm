@@ -1,4 +1,5 @@
 import { Subject } from "../Subject"
+import { OrmUtils } from "../../util/OrmUtils"
 import type { ObjectLiteral } from "../../common/ObjectLiteral"
 import { EntityMetadata } from "../../metadata/EntityMetadata"
 import type { RelationMetadata } from "../../metadata/RelationMetadata"
@@ -80,6 +81,10 @@ export class OneToManySubjectBuilder {
             }
         }
 
+        const normalizedDatabaseIds = relatedEntityDatabaseRelationIds.map(
+            (id) => relation.inverseEntityMetadata.normalizeEntityIdMap(id),
+        )
+
         // get related entities of persisted entity
         // by example: get categories from the passed to persist post entity
         let relatedEntities: ObjectLiteral[] = relation.getEntityValue(
@@ -135,15 +140,17 @@ export class OneToManySubjectBuilder {
 
             // check if this binding really exist in the database
             // by example: find our category if its already bind in the database
-            const relationIdInDatabaseSubjectRelation =
-                relatedEntityDatabaseRelationIds.find(
-                    (relatedDatabaseEntityRelationId) => {
-                        return relation.inverseEntityMetadata.compareEntityIdMaps(
-                            relationIdMap,
-                            relatedDatabaseEntityRelationId,
-                        )
-                    },
+            const normalizedRelationId =
+                relation.inverseEntityMetadata.normalizeEntityIdMap(
+                    relationIdMap,
                 )
+            const relationIdInDatabaseSubjectRelation:
+                ObjectLiteral | undefined =
+                relatedEntityDatabaseRelationIds[
+                    normalizedDatabaseIds.findIndex((databaseId) =>
+                        OrmUtils.compareIds(normalizedRelationId, databaseId),
+                    )
+                ]
 
             // if relationIdMap DOES NOT exist in the subject's relation in the database it means its a new relation and we need to "bind" them
             // by example: this will tell category to insert into its post relation our post we are working with

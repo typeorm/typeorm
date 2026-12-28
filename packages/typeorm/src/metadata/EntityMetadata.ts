@@ -744,6 +744,15 @@ export class EntityMetadata {
         )
             return idMap
 
+        // most ids have a single value, there is no need to copy anything then
+        const [firstColumn] = this.nativeUuidPrimaryColumns
+        if (!firstColumn.embeddedMetadata && Object.keys(idMap).length === 1) {
+            const id = firstColumn.getEntityValue(idMap)
+            return typeof id === "string"
+                ? firstColumn.createValueMap(id.toLowerCase())
+                : idMap
+        }
+
         const normalizedIdMap: ObjectLiteral = OrmUtils.mergeDeep({}, idMap)
         for (const column of this.nativeUuidPrimaryColumns) {
             const id = column.getEntityValue(idMap)
