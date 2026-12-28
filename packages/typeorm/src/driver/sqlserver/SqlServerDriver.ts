@@ -1227,8 +1227,20 @@ export class SqlServerDriver implements Driver {
      */
     protected prepareTimeValue(value: unknown): unknown {
         const time = DateUtils.mixedTimeToDate(value)
-        // a time string is set on the current date, which keeps its milliseconds
-        if (typeof value === "string") time.setMilliseconds(0)
+        if (typeof value === "string") {
+            // a time string is set on the current date, which keeps its milliseconds
+            const [hours, minutes, seconds] = value.split(":")
+            if (seconds?.includes(".")) {
+                time.setHours(
+                    parseInt(hours),
+                    parseInt(minutes),
+                    0,
+                    Math.round(parseFloat(seconds) * 1000),
+                )
+            } else {
+                time.setMilliseconds(0)
+            }
+        }
         if (time instanceof Date && this.isUseUtcEnabled()) {
             return new Date(
                 Date.UTC(

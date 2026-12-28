@@ -73,6 +73,26 @@ for (const useUTC of [true, false]) {
                 }),
             ))
 
+        it("should store and find a time string with a fraction of a second", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const shift = new Shift()
+                    shift.startsAt = "08:15:30.250"
+                    await dataSource.manager.save(shift)
+
+                    const [row] = await dataSource.query(
+                        `SELECT CAST("startsAt" AS varchar(16)) AS "startsAt" FROM "shift"`,
+                    )
+                    expect(row.startsAt).to.equal("08:15:30.2500000")
+
+                    const foundShift = await dataSource.manager.findOneBy(
+                        Shift,
+                        { startsAt: "08:15:30.250" },
+                    )
+                    expect(foundShift?.id).to.equal(shift.id)
+                }),
+            ))
+
         it("should store the local time of a Date", () =>
             Promise.all(
                 dataSources.map(async (dataSource) => {
