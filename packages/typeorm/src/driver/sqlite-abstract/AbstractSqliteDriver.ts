@@ -362,7 +362,9 @@ export abstract class AbstractSqliteDriver implements Driver {
             columnMetadata.type === Boolean ||
             columnMetadata.type === "boolean"
         ) {
-            return value === true ? 1 : 0
+            // match prepareHydratedValue, which treats any truthy stored value
+            // as true: a raw 1 read from sqlite must not be persisted as 0
+            return value ? 1 : 0
         } else if (columnMetadata.type === "date") {
             return DateUtils.mixedDateToDateString(value, {
                 utc: columnMetadata.utc,
