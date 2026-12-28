@@ -22,6 +22,11 @@ async function load(name: string) {
         return dataSource.manager
     }
 
+    // TODO(typeorm-v1): named connections were removed in v1 — this used the connection `"reports"`, wire up its DataSource and reference it here
+    while (await dataSource.manager.exists(User)) {
+        await wait()
+    }
+
     // "default" is the connection without a name
     await dataSource.manager.save(user)
     return dataSource.getRepository(User).find()
@@ -30,4 +35,9 @@ async function load(name: string) {
 class UserService {
     // TODO(typeorm-v1): named connections were removed in v1 — this used the connection `"reports"`, wire up its DataSource and reference it here
     repository = dataSource.getRepository(User)
+}
+
+// TODO(typeorm-v1): named connections were removed in v1 — this used the connection `"reports"`, wire up its DataSource and reference it here
+function count(repository = dataSource.getRepository(User)) {
+    return repository.count()
 }

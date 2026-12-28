@@ -82,8 +82,15 @@ const todoHostTypes = new Set([
     "VariableDeclaration",
     "ReturnStatement",
     "IfStatement",
+    "ForStatement",
+    "ForInStatement",
     "ForOfStatement",
+    "WhileStatement",
+    "DoWhileStatement",
+    "SwitchStatement",
     "ThrowStatement",
+    "FunctionDeclaration",
+    "ClassDeclaration",
     "ExportDefaultDeclaration",
     // Class field initializer — `conn = createConnection()` inside a class
     // body has no enclosing Statement/VariableDeclaration, so the walk

@@ -23,6 +23,10 @@ async function load(name: string) {
         return getConnection(process.env.CONNECTION).manager
     }
 
+    while (await getManager("reports").exists(User)) {
+        await wait()
+    }
+
     // "default" is the connection without a name
     await getManager("default").save(user)
     return getRepository(User, "default").find()
@@ -30,4 +34,8 @@ async function load(name: string) {
 
 class UserService {
     repository = getRepository(User, "reports")
+}
+
+function count(repository = getRepository(User, "reports")) {
+    return repository.count()
 }
