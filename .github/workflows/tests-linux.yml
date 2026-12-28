@@ -35,6 +35,24 @@ jobs:
         with:
           name: better-sqlite3-node-${{ inputs.node-version }}-linux
 
+  node-sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+        with:
+          node-version: ${{ inputs.node-version }}
+          download-build: true
+
+      - run: jq 'map(select(.type == "node-sqlite"))' ormconfig.sample.json > ormconfig.json
+      - run: pnpm exec c8 pnpm run test:ci
+
+      - uses: ./.github/actions/upload-coverage
+        with:
+          name: node-sqlite-node-${{ inputs.node-version }}-linux
+
   cockroachdb:
     if: ${{ inputs.node-version >= 26 }}
     runs-on: ubuntu-latest
