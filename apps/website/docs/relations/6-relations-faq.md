@@ -275,8 +275,10 @@ There are two ways to avoid the error.
 
 ### Use the `Relation` wrapper type
 
-Wrap the type of every non-array relation property in `Relation`, so that TypeScript no longer emits a reference to the class.
+Wrap the type of every relation property typed directly as an entity class in `Relation`, so that TypeScript no longer emits a reference to the class.
 We recommend this in most cases, because TypeScript still checks the entity passed to the decorator.
+
+Do not wrap `Promise<Person>` in [lazy relations](./5-eager-and-lazy-relations.md#lazy-relations): TypeORM uses the emitted `Promise` type to detect them, and it does not cause this error.
 
 ```typescript
 import {
