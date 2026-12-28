@@ -1,5 +1,6 @@
 import type { QueryRunner } from "../query-runner/QueryRunner"
 import type { Subject } from "./Subject"
+import type { SubjectChangeMap } from "./SubjectChangeMap"
 import { SubjectTopologicalSorter } from "./SubjectTopologicalSorter"
 import { SubjectChangedColumnsComputer } from "./SubjectChangedColumnsComputer"
 import { SubjectWithoutIdentifierError } from "../error/SubjectWithoutIdentifierError"
@@ -102,6 +103,26 @@ export class SubjectExecutor {
     async execute(): Promise<void> {
         // console.time("SubjectExecutor.execute");
 
+        // soft-remove and recover operations only save the changes made by listeners and subscribers,
+        // so remember which changes the entities have before listeners and subscribers are called
+        const changesBeforeListeners = new Map<Subject, SubjectChangeMap[]>()
+        for (const subject of [
+            ...this.softRemoveSubjects,
+            ...this.recoverSubjects,
+        ]) {
+            changesBeforeListeners.set(
+                subject,
+                subject.changeMaps.map(({ column, relation, value }) => ({
+                    column,
+                    relation,
+                    // listeners can change objects and arrays in place, so copy them
+                    value: column
+                        ? OrmUtils.mergeDeep<ObjectLiteral>({}, { value }).value
+                        : value,
+                })),
+            )
+        }
+
         // broadcast "before" events before we start insert / update / remove operations
         let broadcasterResult: BroadcasterResult | undefined = undefined
         if (this.options?.listeners !== false) {
@@ -124,6 +145,10 @@ export class SubjectExecutor {
             this.recompute()
             // console.timeEnd(".recompute");
         }
+
+        changesBeforeListeners.forEach((changes, subject) =>
+            this.keepListenerChanges(subject, changes),
+        )
 
         // make sure our insert subjects are sorted (using topological sorting) to make cascade inserts work properly
 
@@ -725,6 +750,93 @@ export class SubjectExecutor {
     }
 
     /**
+     * Drops all changes of a soft-removed or recovered subject, except the ones
+     * made by listeners and subscribers which can be saved.
+     *
+     * @param subject
+     * @param changesBeforeListeners
+     */
+    private keepListenerChanges(
+        subject: Subject,
+        changesBeforeListeners: SubjectChangeMap[],
+    ): void {
+        subject.changeMaps = subject.changeMaps.filter(
+            ({ column, relation, value }) => {
+                // these columns are set by the soft-delete and restore queries
+                if (
+                    column?.isDeleteDate ||
+                    column?.isUpdateDate ||
+                    column?.isVersion
+                )
+                    return false
+
+                const columns = column ? [column] : relation!.joinColumns
+                if (columns.every((column) => !column.isUpdate)) return false
+
+                // moving an entity inside of its tree requires additional queries
+                if ((relation ?? column?.relationMetadata)?.isTreeParent)
+                    return false
+
+                return !changesBeforeListeners.some(
+                    (change) =>
+                        change.column === column &&
+                        change.relation === relation &&
+                        (change.value === value ||
+                            (column !== undefined &&
+                                !(value instanceof Date) && // dates are only compared up to seconds
+                                OrmUtils.deepCompare(change.value, value))),
+                )
+            },
+        )
+    }
+
+    /**
+     * Saves the changes made by listeners and subscribers to a subject which is
+     * about to be soft-removed or recovered.
+     *
+     * @param subject
+     * @param operation
+     */
+    private async saveListenerChanges(
+        subject: Subject,
+        operation: "soft-remove" | "recover",
+    ): Promise<void> {
+        const { metadata } = subject
+        if (!metadata.deleteDateColumn) return // the soft-delete or restore query throws an error
+
+        const valueSet = subject.createValueSetAndPopChangeMap()
+        if (Object.keys(valueSet).length === 0) return
+
+        const updateQueryBuilder = this.queryRunner.manager
+            .createQueryBuilder()
+            .update(metadata.target)
+
+        // the version and update date are changed by the soft-delete or restore query
+        for (const column of [
+            metadata.versionColumn,
+            metadata.updateDateColumn,
+        ]) {
+            column?.setEntityValue(valueSet, () =>
+                updateQueryBuilder.escape(column.databaseName),
+            )
+        }
+
+        // like the soft-delete and restore queries, skip rows which are already soft-removed or recovered
+        const deleteDate = updateQueryBuilder.escape(
+            metadata.deleteDateColumn.databaseName,
+        )
+        await updateQueryBuilder
+            .set(valueSet)
+            .whereEntity(subject.identifier!)
+            .andWhere(
+                `${deleteDate} IS ${operation === "recover" ? "NOT NULL" : "NULL"}`,
+            )
+            .updateEntity(false)
+            .callListeners(false)
+            .execute()
+    }
+
+    /**
      * Soft-removes all given subjects in the database.
      */
     protected async executeSoftRemoveOperations(): Promise<void> {
@@ -771,6 +883,8 @@ export class SubjectExecutor {
                     partialEntity,
                 )
             } else {
+                await this.saveListenerChanges(subject, "soft-remove")
+
                 // here we execute our soft-deletion query
                 // we need to enable entity soft-deletion because we update a subject identifier
                 // which is not same object as our entity that's why we don't need to worry about our entity to get dirty
@@ -882,6 +996,8 @@ export class SubjectExecutor {
                     partialEntity,
                 )
             } else {
+                await this.saveListenerChanges(subject, "recover")
+
                 // here we execute our restory query
                 // we need to enable entity restory because we update a subject identifier
                 // which is not same object as our entity that's why we don't need to worry about our entity to get dirty
