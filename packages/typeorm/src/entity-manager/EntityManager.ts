@@ -1205,7 +1205,7 @@ export class EntityManager {
         }
 
         const qb = this.createQueryBuilder(entityClass, metadata.name)
-        qb.setFindOptions({ where })
+        qb.setFindOptions({ where, loadEagerRelations: false })
 
         const alias = qb.alias
 
