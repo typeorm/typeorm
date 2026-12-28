@@ -1229,13 +1229,15 @@ export class SqlServerDriver implements Driver {
         const time = DateUtils.mixedTimeToDate(value)
         if (typeof value === "string") {
             // a time string is set on the current date, which keeps its milliseconds
-            const [hours, minutes, seconds] = value.split(":")
-            if (seconds?.includes(".")) {
+            const parts = /^(\d+):(\d+):(\d+)\.(\d+)$/.exec(value)
+            if (parts) {
+                const [, hours, minutes, seconds, fraction] = parts
                 time.setHours(
                     parseInt(hours),
                     parseInt(minutes),
-                    0,
-                    Math.round(parseFloat(seconds) * 1000),
+                    parseInt(seconds),
+                    // cut to milliseconds, rounding could pass midnight
+                    parseInt(fraction.slice(0, 3).padEnd(3, "0")),
                 )
             } else {
                 time.setMilliseconds(0)

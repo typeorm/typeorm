@@ -25,7 +25,8 @@ describe("DateUtils", () => {
                 "08:05",
             )
         } finally {
-            process.env.TZ = originalTZ
+            if (originalTZ === undefined) delete process.env.TZ
+            else process.env.TZ = originalTZ
         }
     })
 

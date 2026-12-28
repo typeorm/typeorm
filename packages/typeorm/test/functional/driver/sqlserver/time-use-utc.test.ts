@@ -34,7 +34,8 @@ for (const useUTC of [true, false]) {
         })
 
         after(async () => {
-            process.env.TZ = originalTZ
+            if (originalTZ === undefined) delete process.env.TZ
+            else process.env.TZ = originalTZ
             await closeTestingConnections(dataSources)
         })
 
@@ -76,20 +77,26 @@ for (const useUTC of [true, false]) {
         it("should store and find a time string with a fraction of a second", () =>
             Promise.all(
                 dataSources.map(async (dataSource) => {
-                    const shift = new Shift()
-                    shift.startsAt = "08:15:30.250"
-                    await dataSource.manager.save(shift)
+                    for (const [startsAt, stored] of [
+                        ["08:15:30.250", "08:15:30.2500000"],
+                        ["08:15:30.5", "08:15:30.5000000"],
+                        ["23:59:59.9999999", "23:59:59.9990000"],
+                    ]) {
+                        const shift = new Shift()
+                        shift.startsAt = startsAt
+                        await dataSource.manager.save(shift)
 
-                    const [row] = await dataSource.query(
-                        `SELECT CAST("startsAt" AS varchar(16)) AS "startsAt" FROM "shift"`,
-                    )
-                    expect(row.startsAt).to.equal("08:15:30.2500000")
+                        const [row] = await dataSource.query(
+                            `SELECT CAST("startsAt" AS varchar(16)) AS "startsAt" FROM "shift" WHERE "id" = ${shift.id}`,
+                        )
+                        expect(row.startsAt).to.equal(stored)
 
-                    const foundShift = await dataSource.manager.findOneBy(
-                        Shift,
-                        { startsAt: "08:15:30.250" },
-                    )
-                    expect(foundShift?.id).to.equal(shift.id)
+                        const foundShift = await dataSource.manager.findOneBy(
+                            Shift,
+                            { startsAt },
+                        )
+                        expect(foundShift?.id).to.equal(shift.id)
+                    }
                 }),
             ))
 
