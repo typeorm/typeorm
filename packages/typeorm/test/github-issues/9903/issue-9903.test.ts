@@ -36,6 +36,39 @@ describe("github issues > #9903 json data type", () => {
         })
         beforeEach(() => reloadTestingDatabases(dataSources))
 
+        for (const jsonString of [
+            "123",
+            "true",
+            "false",
+            "null",
+            '[1,"two"]',
+            '{"firstName":"Quality"}',
+            '"quoted string"',
+        ]) {
+            it(`should preserve the JSON string ${JSON.stringify(jsonString)}`, () =>
+                Promise.all(
+                    dataSources.map(async (connection) => {
+                        const repository = connection.getRepository(User)
+                        const user = await repository.save({
+                            jsonData: jsonString,
+                        })
+
+                        const loaded = await repository.findOneByOrFail({
+                            id: user.id,
+                        })
+                        expect(loaded.jsonData).to.equal(jsonString)
+
+                        const [raw] = await repository.query(
+                            "SELECT jsonData FROM user WHERE id = ?",
+                            [user.id],
+                        )
+                        expect(raw.jsonData).to.equal(
+                            JSON.stringify(jsonString),
+                        )
+                    }),
+                ))
+        }
+
         it("should create table with json constraint", () =>
             Promise.all(
                 dataSources.map(async (connection) => {
