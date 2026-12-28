@@ -559,6 +559,13 @@ export class SoftDeleteQueryBuilder<Entity extends ObjectLiteral>
                 ", ",
             )} OUTPUT ${returningExpression}${whereExpression}`
         }
+        if (this.dataSource.driver.options.type === "spanner") {
+            return `UPDATE ${this.getTableName(
+                this.getMainTableName(),
+            )} SET ${updateColumnAndValues.join(
+                ", ",
+            )}${whereExpression} THEN RETURN ${returningExpression}`
+        }
         return `UPDATE ${this.getTableName(
             this.getMainTableName(),
         )} SET ${updateColumnAndValues.join(
