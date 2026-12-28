@@ -144,7 +144,7 @@ const rawData = await dataSource.query(`SELECT * FROM USERS`)
 // The syntax differs between the drivers
 
 // aurora-mysql, better-sqlite3, capacitor, cordova,
-// expo, mariadb, mysql, nativescript, react-native,
+// expo, mariadb, mysql, nativescript, node-sqlite, react-native,
 // sap, sqlite, sqljs
 const rawData = await dataSource.query(
     "SELECT * FROM USERS WHERE name = ? and age = ?",

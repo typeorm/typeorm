@@ -8,6 +8,7 @@ import type { ExpoDataSourceOptions } from "../driver/expo/ExpoDataSourceOptions
 import type { MongoDataSourceOptions } from "../driver/mongodb/MongoDataSourceOptions"
 import type { MysqlDataSourceOptions } from "../driver/mysql/MysqlDataSourceOptions"
 import type { NativescriptDataSourceOptions } from "../driver/nativescript/NativescriptDataSourceOptions"
+import type { NodeSqliteDataSourceOptions } from "../driver/node-sqlite/NodeSqliteDataSourceOptions"
 import type { OracleDataSourceOptions } from "../driver/oracle/OracleDataSourceOptions"
 import type { PostgresDataSourceOptions } from "../driver/postgres/PostgresDataSourceOptions"
 import type { ReactNativeDataSourceOptions } from "../driver/react-native/ReactNativeDataSourceOptions"
@@ -30,6 +31,7 @@ export type DataSourceOptions =
     | MongoDataSourceOptions
     | MysqlDataSourceOptions
     | NativescriptDataSourceOptions
+    | NodeSqliteDataSourceOptions
     | OracleDataSourceOptions
     | PostgresDataSourceOptions
     | ReactNativeDataSourceOptions

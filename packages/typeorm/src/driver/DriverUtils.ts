@@ -22,6 +22,7 @@ export class DriverUtils {
             "cordova",
             "expo",
             "nativescript",
+            "node-sqlite",
             "react-native",
             "sqljs",
         ].includes(driver.options.type)
