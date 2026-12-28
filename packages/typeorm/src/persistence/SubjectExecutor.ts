@@ -16,6 +16,7 @@ import { MaterializedPathSubjectExecutor } from "./tree/MaterializedPathSubjectE
 import { OrmUtils } from "../util/OrmUtils"
 import type { UpdateResult } from "../query-builder/result/UpdateResult"
 import { ObjectUtils } from "../util/ObjectUtils"
+import { isUint8Array } from "../util/Uint8ArrayUtils"
 import { InstanceChecker } from "../util/InstanceChecker"
 
 /**
@@ -112,13 +113,9 @@ export class SubjectExecutor {
         ]) {
             changesBeforeListeners.set(
                 subject,
-                subject.changeMaps.map(({ column, relation, value }) => ({
-                    column,
-                    relation,
-                    // listeners can change objects and arrays in place, so copy them
-                    value: column
-                        ? OrmUtils.mergeDeep<ObjectLiteral>({}, { value }).value
-                        : value,
+                subject.changeMaps.map((change) => ({
+                    ...change,
+                    value: this.copyChangedValue(change),
                 })),
             )
         }
@@ -750,6 +747,20 @@ export class SubjectExecutor {
     }
 
     /**
+     * Copies the value of a change, because listeners can change objects in place.
+     * The copy is only used to compare it with other copies.
+     *
+     * @param change
+     */
+    private copyChangedValue({ relation, value }: SubjectChangeMap): any {
+        if (!ObjectUtils.isObject(value)) return value
+        if (relation) return relation.getRelationIdMap(value) ?? value
+        if (value instanceof Date) return value.getTime()
+        if (isUint8Array(value)) return new Uint8Array(value)
+        return OrmUtils.mergeDeep<ObjectLiteral>({}, { value }).value
+    }
+
+    /**
      * Drops all changes of a soft-removed or recovered subject, except the ones
      * made by listeners and subscribers which can be saved.
      *
@@ -761,7 +772,9 @@ export class SubjectExecutor {
         changesBeforeListeners: SubjectChangeMap[],
     ): void {
         subject.changeMaps = subject.changeMaps.filter(
-            ({ column, relation, value }) => {
+            (changeAfterListeners) => {
+                const { column, relation } = changeAfterListeners
+
                 // these columns are set by the soft-delete and restore queries
                 if (
                     column?.isDeleteDate ||
@@ -770,6 +783,9 @@ export class SubjectExecutor {
                 )
                     return false
 
+                // computed columns are set by the database
+                if (column?.asExpression) return false
+
                 const columns = column ? [column] : relation!.joinColumns
                 if (columns.every((column) => !column.isUpdate)) return false
 
@@ -777,14 +793,12 @@ export class SubjectExecutor {
                 if ((relation ?? column?.relationMetadata)?.isTreeParent)
                     return false
 
+                const value = this.copyChangedValue(changeAfterListeners)
                 return !changesBeforeListeners.some(
                     (change) =>
                         change.column === column &&
                         change.relation === relation &&
-                        (change.value === value ||
-                            (column !== undefined &&
-                                !(value instanceof Date) && // dates are only compared up to seconds
-                                OrmUtils.deepCompare(change.value, value))),
+                        OrmUtils.deepCompare(change.value, value),
                 )
             },
         )

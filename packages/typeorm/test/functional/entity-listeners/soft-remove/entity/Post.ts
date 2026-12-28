@@ -33,8 +33,14 @@ export class Post {
     @Column({ type: String, nullable: true })
     reason: string | null
 
+    @Column({ type: Date, nullable: true })
+    expiresAt: Date | null
+
     @ManyToOne(() => User, { nullable: true })
     deletedBy: User | null
+
+    @ManyToOne(() => User, { nullable: true })
+    owner: User | null
 
     @OneToMany(() => Comment, (comment) => comment.post, {
         cascade: true,
@@ -59,6 +65,8 @@ export class Post {
         this.history.push("soft-removed")
         this.slug = "ignored"
         this.deletedBy = this.currentUser
+        this.expiresAt?.setFullYear(2030)
+        if (this.owner) this.owner.id = this.currentUser.id
     }
 
     @BeforeRecover()

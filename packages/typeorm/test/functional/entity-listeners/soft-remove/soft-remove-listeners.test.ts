@@ -8,6 +8,7 @@ import {
 } from "../../../utils/test-utils"
 import { Comment } from "./entity/Comment"
 import { Post } from "./entity/Post"
+import { Product } from "./entity/Product"
 import { User } from "./entity/User"
 import { PostSubscriber } from "./subscriber/PostSubscriber"
 
@@ -43,7 +44,7 @@ describe("entity-listeners > soft-remove", () => {
     const findPost = (dataSource: DataSource) =>
         dataSource.manager.findOneOrFail(Post, {
             where: { title: "Hello" },
-            relations: { comments: true, deletedBy: true },
+            relations: { comments: true, deletedBy: true, owner: true },
             withDeleted: true,
         })
 
@@ -151,6 +152,26 @@ describe("entity-listeners > soft-remove", () => {
             }),
         ))
 
+    it("should save values which are changed in place", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const { post, user } = await createPost(dataSource)
+                const owner = await dataSource.manager.save(
+                    dataSource.manager.create(User, { name: "Umed" }),
+                )
+
+                // these are not saved, but the listener changes the same objects
+                post.expiresAt = new Date(2020, 5, 15)
+                post.owner = owner
+                post.currentUser = user
+                await dataSource.manager.softRemove(post)
+
+                const saved = await findPost(dataSource)
+                expect(saved.expiresAt?.getFullYear()).to.equal(2030)
+                expect(saved.owner).to.deep.equal(user)
+            }),
+        ))
+
     it("should not change entities which are already soft-removed", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
@@ -178,6 +199,36 @@ describe("entity-listeners > soft-remove", () => {
                 expect(saved.status).to.equal("published")
                 expect(saved.reason).to.equal(null)
                 expect(saved.deletedAt).to.be.instanceOf(Date)
+            }),
+        ))
+})
+
+describe("entity-listeners > soft-remove > computed columns", () => {
+    let dataSources: DataSource[]
+    before(async () => {
+        dataSources = await createTestingConnections({
+            entities: [Product],
+            enabledDrivers: ["mariadb", "mysql", "postgres"],
+        })
+    })
+    beforeEach(() => reloadTestingDatabases(dataSources))
+    after(() => closeTestingConnections(dataSources))
+
+    it("should ignore changes to computed columns", () =>
+        Promise.all(
+            dataSources.map(async ({ manager }) => {
+                await manager.insert(Product, { id: 1, price: 1 })
+                await manager.softRemove(
+                    await manager.findOneByOrFail(Product, { id: 1 }),
+                )
+
+                const saved = await manager.findOneOrFail(Product, {
+                    where: { id: 1 },
+                    withDeleted: true,
+                })
+                expect(saved.deletedAt).to.be.instanceOf(Date)
+                expect(saved.price).to.equal(5)
+                expect(saved.total).to.equal(10)
             }),
         ))
 })
