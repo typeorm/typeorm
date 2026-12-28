@@ -24,7 +24,7 @@ describe("schema builder > collation > case-sensitive database", () => {
     it("should synchronize and load views", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
-                const queryRunner = dataSource.createQueryRunner()
+                await using queryRunner = dataSource.createQueryRunner()
                 await queryRunner.dropDatabase(database, true)
                 await queryRunner.query(
                     `CREATE DATABASE "${database}" COLLATE Latin1_General_CS_AS`,
@@ -40,11 +40,10 @@ describe("schema builder > collation > case-sensitive database", () => {
                 try {
                     await caseSensitiveDataSource.initialize()
 
-                    const caseSensitiveQueryRunner =
+                    await using caseSensitiveQueryRunner =
                         caseSensitiveDataSource.createQueryRunner()
                     const view =
                         await caseSensitiveQueryRunner.getView("user_name")
-                    await caseSensitiveQueryRunner.release()
 
                     expect(view!.expression).to.equal(
                         `SELECT "name" FROM "user"`,
@@ -59,7 +58,6 @@ describe("schema builder > collation > case-sensitive database", () => {
                         await caseSensitiveDataSource.destroy()
                     }
                     await queryRunner.dropDatabase(database)
-                    await queryRunner.release()
                 }
             }),
         ))
