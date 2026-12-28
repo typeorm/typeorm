@@ -3,6 +3,8 @@ import { ObjectUtils } from "../../util/ObjectUtils"
 import { OrmUtils } from "../../util/OrmUtils"
 import { isUint8Array } from "../../util/Uint8ArrayUtils"
 import type { ObjectLiteral } from "../../common/ObjectLiteral"
+import type { ColumnMetadata } from "../../metadata/ColumnMetadata"
+import { EntityMetadata } from "../../metadata/EntityMetadata"
 import type { RelationMetadata } from "../../metadata/RelationMetadata"
 
 /**
@@ -113,8 +115,7 @@ export class ManyToManySubjectBuilder {
             )
             if (databaseRelatedEntityValue) {
                 databaseRelatedEntityIds = databaseRelatedEntityValue.map(
-                    (e: any) =>
-                        relation.inverseEntityMetadata.getEntityIdMap(e),
+                    (e: any) => this.getRelatedEntityIdMap(relation, e)!,
                 )
             }
         }
@@ -144,19 +145,18 @@ export class ManyToManySubjectBuilder {
 
             // todo: check how it will work for entities which are saved by cascades, but aren't saved in the database yet
 
-            // extract only relation id from the related entities, since we only need it for comparison
-            // by example: extract from category only relation id (category id, or let's say category title, depend on join column options)
-            let relatedEntityRelationIdMap =
-                relation.inverseEntityMetadata!.getEntityIdMap(relatedEntity)
-
             // try to find a subject of this related entity, maybe it was loaded or was marked for persistence
             const relatedEntitySubject = this.subjects.find((subject) => {
                 return subject.entity === relatedEntity
             })
 
-            // if subject with entity was found take subject identifier as relation id map since it may contain extra properties resolved
-            if (relatedEntitySubject)
-                relatedEntityRelationIdMap = relatedEntitySubject.identifier
+            // extract only relation id from the related entities, since we only need it for comparison
+            // by example: extract from category only relation id (category id, or let's say category title, depend on join column options)
+            const relatedEntityRelationIdMap = this.getRelatedEntityIdMap(
+                relation,
+                relatedEntity,
+                relatedEntitySubject,
+            )
 
             // if related entity relation id map is empty it means related entity is newly persisted
             if (!relatedEntityRelationIdMap) {
@@ -223,18 +223,15 @@ export class ManyToManySubjectBuilder {
         // get all inverse entities relation ids that are "bind" to the currently persisted entity
         const changedInverseEntityRelationIds: ObjectLiteral[] = []
         relatedEntities.forEach((relatedEntity) => {
-            // relation.inverseEntityMetadata!.getEntityIdMap(relatedEntity)
-            let relatedEntityRelationIdMap =
-                relation.inverseEntityMetadata!.getEntityIdMap(relatedEntity)
-
             // try to find a subject of this related entity, maybe it was loaded or was marked for persistence
             const relatedEntitySubject = this.subjects.find((subject) => {
                 return subject.entity === relatedEntity
             })
-
-            // if subject with entity was found take subject identifier as relation id map since it may contain extra properties resolved
-            if (relatedEntitySubject)
-                relatedEntityRelationIdMap = relatedEntitySubject.identifier
+            const relatedEntityRelationIdMap = this.getRelatedEntityIdMap(
+                relation,
+                relatedEntity,
+                relatedEntitySubject,
+            )
 
             if (
                 relatedEntityRelationIdMap !== undefined &&
@@ -274,8 +271,23 @@ export class ManyToManySubjectBuilder {
     }
 
     /**
+     * Gets columns of the related entity which the junction table references.
+     * These are not always its primary columns.
+     *
+     * @param relation
+     */
+    protected getReferencedColumns(relation: RelationMetadata) {
+        const junctionMetadata = relation.junctionEntityMetadata!
+        const junctionColumns: ColumnMetadata[] = relation.isOwning
+            ? junctionMetadata.inverseColumns
+            : junctionMetadata.ownerColumns
+
+        return junctionColumns.map((column) => column.referencedColumn!)
+    }
+
+    /**
      * Ensures that the given related entity is an object.
-     * If it is just an id, creates an id map with the column the junction table refers to.
+     * If it is just an id, creates an id map with the column the junction table references.
      *
      * @param relation
      * @param relatedEntity
@@ -287,14 +299,37 @@ export class ManyToManySubjectBuilder {
         if (ObjectUtils.isObject(relatedEntity) && !isUint8Array(relatedEntity))
             return relatedEntity
 
-        const junctionMetadata = relation.junctionEntityMetadata!
-        const columns = relation.isOwning
-            ? junctionMetadata.inverseColumns
-            : junctionMetadata.ownerColumns
-
+        const columns = this.getReferencedColumns(relation)
         return columns.length === 1
-            ? columns[0].referencedColumn!.createValueMap(relatedEntity)
+            ? columns[0].createValueMap(relatedEntity)
             : relation.inverseEntityMetadata.ensureEntityIdMap(relatedEntity)
+    }
+
+    /**
+     * Gets values of the related entity which the junction table references.
+     * If some of them are missing, gets the primary key instead.
+     *
+     * @param relation
+     * @param relatedEntity
+     * @param relatedEntitySubject
+     */
+    protected getRelatedEntityIdMap(
+        relation: RelationMetadata,
+        relatedEntity: ObjectLiteral | null | undefined,
+        relatedEntitySubject?: Subject,
+    ): ObjectLiteral | undefined {
+        if (!relatedEntity) return undefined
+
+        // subject may contain extra properties resolved
+        return (
+            EntityMetadata.getValueMap(
+                relatedEntitySubject?.entityWithFulfilledIds ?? relatedEntity,
+                this.getReferencedColumns(relation),
+            ) ??
+            (relatedEntitySubject
+                ? relatedEntitySubject.identifier
+                : relation.inverseEntityMetadata.getEntityIdMap(relatedEntity))
+        )
     }
 
     /**

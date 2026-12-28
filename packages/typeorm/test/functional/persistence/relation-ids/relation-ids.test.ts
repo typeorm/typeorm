@@ -30,7 +30,10 @@ describe("persistence > relation ids", () => {
             { id: 2, name: "two" },
             { id: 3, name: "three" },
         ])
-        await manager.save(Tag, { id: 1, code: "orm" })
+        await manager.save(Tag, [
+            { id: 1, code: "orm" },
+            { id: 2, code: "sql" },
+        ])
         await manager.save(Post, {
             id: 1,
             title: "Hello",
@@ -95,22 +98,53 @@ describe("persistence > relation ids", () => {
     it("should save changed relation ids", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
+                // updates of the same transaction run concurrently in Spanner and can get lost
+                if (dataSource.driver.options.type === "spanner") return
+
                 await prepareData(dataSource)
 
                 const post = await loadPostWithIds(dataSource)
                 post.categories = [2, 3]
+                post.tags = ["sql"]
                 post.comments = [2, 3]
                 post.attachments = [2, 3]
                 await dataSource.manager.save(post)
 
                 const saved = await loadPostWithIds(dataSource)
                 expect(saved.categories).to.deep.equal([2, 3])
+                expect(saved.tags).to.deep.equal(["sql"])
                 expect(saved.comments).to.deep.equal([2, 3])
                 expect(saved.attachments).to.deep.equal([2, 3])
 
                 // orphaned rows are nullified or deleted
                 expect(await dataSource.manager.count(Comment)).to.equal(3)
                 expect(await dataSource.manager.count(Attachment)).to.equal(2)
+            }),
+        ))
+
+    it("should save entities which are not referenced by their primary key", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await prepareData(dataSource)
+
+                const loadPost = () =>
+                    dataSource.manager.findOneOrFail(Post, {
+                        where: { id: 1 },
+                        relations: { tags: true },
+                    })
+
+                // nothing changes
+                const post = await loadPost()
+                await dataSource.manager.save(post)
+                expect((await loadPost()).tags).to.deep.equal([
+                    { id: 1, code: "orm" },
+                ])
+
+                post.tags = [{ id: 2, code: "sql" }]
+                await dataSource.manager.save(post)
+                expect((await loadPost()).tags).to.deep.equal([
+                    { id: 2, code: "sql" },
+                ])
             }),
         ))
 })
