@@ -106,4 +106,46 @@ describe("CascadesSubjectBuilder", () => {
             arraySubject,
         )
     })
+
+    it("finds dense and sparse array id subjects regardless of lookup direction", () => {
+        const metadata = createMetadata()
+        const denseArray = [1]
+        const sparseArray = new Array(2)
+        sparseArray[0] = 1
+
+        expect(
+            OrmUtils.compareIds({ id: denseArray }, { id: sparseArray }),
+        ).to.equal(true)
+
+        const denseSubject = new Subject({
+            metadata,
+            entity: { id: denseArray },
+        })
+        const sparseSubject = new Subject({
+            metadata,
+            entity: { id: sparseArray },
+        })
+
+        const denseFirstBuilder = new CascadesSubjectBuilder([
+            denseSubject,
+            sparseSubject,
+        ])
+        expect(
+            findSubject(denseFirstBuilder, metadata, { id: sparseArray }),
+        ).to.equal(denseSubject)
+        expect(
+            findSubject(denseFirstBuilder, metadata, { id: denseArray }),
+        ).to.equal(denseSubject)
+
+        const sparseFirstBuilder = new CascadesSubjectBuilder([
+            sparseSubject,
+            denseSubject,
+        ])
+        expect(
+            findSubject(sparseFirstBuilder, metadata, { id: denseArray }),
+        ).to.equal(sparseSubject)
+        expect(
+            findSubject(sparseFirstBuilder, metadata, { id: sparseArray }),
+        ).to.equal(sparseSubject)
+    })
 })

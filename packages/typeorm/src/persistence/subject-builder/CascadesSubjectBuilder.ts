@@ -32,12 +32,20 @@ function serializeIdValue(
             if (Array.isArray(value)) {
                 ancestors.add(value)
                 try {
-                    const items = value.map((item) =>
-                        serializeIdValue(item, ancestors),
-                    )
-                    return items.every((item) => item !== undefined)
-                        ? `a:[${items.join(",")}]`
-                        : undefined
+                    // Sparse arrays compare equal to shorter arrays under
+                    // compareIds, which ignores holes, so they cannot use a
+                    // key that would distinguish them from their dense form.
+                    const items: string[] = []
+                    for (let index = 0; index < value.length; index++) {
+                        if (!(index in value)) return undefined
+                        const serialized = serializeIdValue(
+                            value[index],
+                            ancestors,
+                        )
+                        if (serialized === undefined) return undefined
+                        items.push(serialized)
+                    }
+                    return `a:[${items.join(",")}]`
                 } finally {
                     ancestors.delete(value)
                 }
