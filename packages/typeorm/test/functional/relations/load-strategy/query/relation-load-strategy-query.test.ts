@@ -459,4 +459,117 @@ describe("relations > load-strategy > query", () => {
                 }),
             ))
     })
+
+    // https://github.com/typeorm/typeorm/issues/13248
+    describe("partial select without the primary key", () => {
+        it("should load ManyToOne relations", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const { authors } = await setupTestData(dataSource)
+
+                    const comments = await dataSource
+                        .getRepository(Comment)
+                        .find({
+                            select: { text: true, author: { name: true } },
+                            relations: { author: true },
+                            where: { authorId: authors[1].id },
+                            order: { text: "ASC" },
+                            loadEagerRelations: false,
+                            relationLoadStrategy: "query",
+                        })
+
+                    expect(comments).to.deep.equal([
+                        {
+                            text: "book4: comment0",
+                            author: { name: "author2" },
+                        },
+                        {
+                            text: "book4: comment1",
+                            author: { name: "author2" },
+                        },
+                        {
+                            text: "book5: comment0",
+                            author: { name: "author2" },
+                        },
+                        {
+                            text: "book5: comment1",
+                            author: { name: "author2" },
+                        },
+                    ])
+                }),
+            ))
+
+        it("should only select the keys while loading the entities", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    await setupTestData(dataSource)
+
+                    const createQueryBuilder = () =>
+                        dataSource
+                            .getRepository(Comment)
+                            .createQueryBuilder("comment")
+                            .setFindOptions({
+                                select: { text: true, author: { name: true } },
+                                relations: { author: true },
+                                where: { text: "book4: comment0" },
+                                loadEagerRelations: false,
+                                relationLoadStrategy: "query",
+                            })
+
+                    const raw = await createQueryBuilder().getRawMany()
+                    expect(raw).to.deep.equal([
+                        { comment_text: "book4: comment0" },
+                    ])
+
+                    const comment = await createQueryBuilder()
+                        .addSelect("comment.id")
+                        .getOneOrFail()
+                    expect(comment.id).to.be.a("number")
+                    expect(comment.author).to.deep.equal({ name: "author2" })
+                }),
+            ))
+
+        it("should load ManyToMany and nested OneToMany relations", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const { authorRepository } = await setupTestData(dataSource)
+
+                    const authors = await authorRepository.find({
+                        select: {
+                            name: true,
+                            books: { title: true, comments: { text: true } },
+                        },
+                        relations: { books: { comments: true } },
+                        where: { name: "author2" },
+                        order: {
+                            books: { title: "ASC", comments: { text: "ASC" } },
+                        },
+                        loadEagerRelations: false,
+                        relationLoadStrategy: "query",
+                    })
+
+                    expect(authors).to.deep.equal([
+                        {
+                            name: "author2",
+                            books: [
+                                {
+                                    title: "book4",
+                                    comments: [
+                                        { text: "book4: comment0" },
+                                        { text: "book4: comment1" },
+                                    ],
+                                },
+                                {
+                                    title: "book5",
+                                    comments: [
+                                        { text: "book5: comment0" },
+                                        { text: "book5: comment1" },
+                                    ],
+                                },
+                            ],
+                        },
+                    ])
+                }),
+            ))
+    })
 })
