@@ -669,6 +669,58 @@ describe("repository > find methods", () => {
                     loadedPosts2[1].title.should.be.equal("new post #96")
                 }),
             ))
+
+        it("should count all entities when select is provided", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    await dataSource.getRepository(Category).save([
+                        { id: 1, name: "Bears" },
+                        { id: 2, name: "Bears" },
+                        { id: 3, name: "Cats" },
+                    ])
+
+                    const [categories, count] = await dataSource
+                        .getRepository(Category)
+                        .findAndCount({
+                            select: { name: true },
+                            order: { name: "ASC" },
+                            take: 1,
+                        })
+
+                    expect(categories).to.have.lengthOf(1)
+                    expect(categories[0].name).to.equal("Bears")
+                    expect(count).to.equal(3)
+                }),
+            ))
+
+        it("should count all entities when select includes a nullable relation", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const category = await dataSource
+                        .getRepository(Category)
+                        .save({ id: 1, name: "Bears" })
+
+                    const postRepository = dataSource.getRepository(Post)
+                    for (let i = 1; i <= 4; i++) {
+                        const post = new Post()
+                        post.id = i
+                        post.title = "post"
+                        post.categoryName = "other"
+                        if (i <= 2) post.category = category
+                        await postRepository.save(post)
+                    }
+
+                    const [posts, count] = await postRepository.findAndCount({
+                        select: { id: true, category: { name: true } },
+                        relations: { category: true },
+                        order: { id: "ASC" },
+                        take: 1,
+                    })
+
+                    expect(posts.map((post) => post.id)).to.deep.equal([1])
+                    expect(count).to.equal(4)
+                }),
+            ))
     })
 
     describe("findOne", function () {

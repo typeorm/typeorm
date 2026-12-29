@@ -289,6 +289,8 @@ const distinctCount = await userRepository.count({
 
 When `select` includes relation fields, include matching entries in `relations` and the distinct count will use those selected relation columns.
 
+`findAndCount` always counts all matching entities, even when `select` is used.
+
 Find without arguments:
 
 ```ts

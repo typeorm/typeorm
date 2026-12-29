@@ -1788,7 +1788,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             }
 
             this.expressionMap.queryEntity = false
-            const results = await this.executeCountQuery(queryRunner)
+            const results = await this.executeCountQuery(queryRunner, true)
 
             // close transaction if we started it
             if (transactionStartedByUs) {
@@ -3063,14 +3063,14 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         )
     }
 
-    private computeCountExpression() {
+    private computeCountExpression(distinctSelect: boolean) {
         const mainAlias = this.expressionMap.mainAlias!.name // todo: will this work with "fromTableName"?
         const metadata = this.expressionMap.mainAlias!.metadata
 
         const primaryColumns = metadata.primaryColumns
         const selectedColumns: string[] = []
 
-        if (this.findOptions.select) {
+        if (distinctSelect && this.findOptions.select) {
             selectedColumns.push(...this.computeSelectedColumnExpressions())
         }
 
@@ -3181,8 +3181,9 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
 
     protected async executeCountQuery(
         queryRunner: QueryRunner,
+        distinctSelect: boolean = false,
     ): Promise<number> {
-        const countSql = this.computeCountExpression()
+        const countSql = this.computeCountExpression(distinctSelect)
 
         const results = await this.clone()
             .orderBy()
