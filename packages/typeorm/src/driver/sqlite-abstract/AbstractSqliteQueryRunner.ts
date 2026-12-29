@@ -2197,7 +2197,9 @@ export abstract class AbstractSqliteQueryRunner
                 ' CHECK( "' +
                 column.name +
                 '" IN (' +
-                column.enum.map((val) => "'" + val + "'").join(",") +
+                column.enum
+                    .map((val) => "'" + String(val).replaceAll("'", "''") + "'")
+                    .join(",") +
                 ") )"
         if (column.isPrimary && !skipPrimary) c += " PRIMARY KEY"
         if (

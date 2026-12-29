@@ -3531,7 +3531,7 @@ export class SqlServerQueryRunner
                                             const enumValueRegexp = new RegExp(
                                                 "\\[" +
                                                     tableColumn.name +
-                                                    "\\]='([^']+)'",
+                                                    "\\]='((?:[^']|'')+)'",
                                                 "g",
                                             )
                                             let result
@@ -3543,7 +3543,10 @@ export class SqlServerQueryRunner
                                                 )) !== null
                                             ) {
                                                 tableColumn.enum.unshift(
-                                                    result[1],
+                                                    result[1].replaceAll(
+                                                        "''",
+                                                        "'",
+                                                    ),
                                                 )
                                             }
                                             // Skip other column constraints
@@ -4417,7 +4420,9 @@ export class SqlServerQueryRunner
         return (
             column.name +
             " IN (" +
-            column.enum.map((val) => "'" + val + "'").join(",") +
+            column.enum
+                .map((val) => "'" + String(val).replaceAll("'", "''") + "'")
+                .join(",") +
             ")"
         )
     }
