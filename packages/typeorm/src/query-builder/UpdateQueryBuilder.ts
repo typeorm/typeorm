@@ -531,6 +531,7 @@ export class UpdateQueryBuilder<Entity extends ObjectLiteral>
         // prepare columns and values to be updated
         const updateColumnAndValues: string[] = []
         const updatedColumns: ColumnMetadata[] = []
+        let hasDefinedValues = false
         if (metadata) {
             this.createPropertyPath(metadata, valuesSetNormalized).forEach(
                 (propertyPath) => {
@@ -546,6 +547,13 @@ export class UpdateQueryBuilder<Entity extends ObjectLiteral>
                     }
 
                     columns.forEach((column) => {
+                        let value = column.getEntityValue(valuesSetNormalized)
+                        if (value === undefined && column.embeddedMetadata) {
+                            return
+                        }
+
+                        hasDefinedValues = true
+
                         if (
                             !column.isUpdate ||
                             updatedColumns.includes(column)
@@ -555,8 +563,6 @@ export class UpdateQueryBuilder<Entity extends ObjectLiteral>
 
                         updatedColumns.push(column)
 
-                        //
-                        let value = column.getEntityValue(valuesSetNormalized)
                         if (
                             column.referencedColumn &&
                             typeof value === "object" &&
@@ -675,10 +681,7 @@ export class UpdateQueryBuilder<Entity extends ObjectLiteral>
             )
 
             // Don't allow calling update only with columns that are `update: false`
-            if (
-                updateColumnAndValues.length > 0 ||
-                Object.keys(valuesSetNormalized).length === 0
-            ) {
+            if (updateColumnAndValues.length > 0 || !hasDefinedValues) {
                 if (
                     metadata.versionColumn &&
                     updatedColumns.indexOf(metadata.versionColumn) === -1
