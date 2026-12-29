@@ -69,13 +69,13 @@ await dataSource
 ```
 
 Adding and removing related entities works in `many-to-many` and `one-to-many` relations.
-For `one-to-one` and `many-to-one` relations use `set` instead:
+For `one-to-one` and `many-to-one` relations use `set` instead. For example, suppose `Post` has a nullable many-to-one relation named `category`:
 
 ```typescript
 // this code sets category of a given post
 await dataSource
     .createQueryBuilder()
-    .relation(Post, "categories")
+    .relation(Post, "category")
     .of(post) // you can use just post id as well
     .set(category) // you can use just category id as well
 ```
@@ -86,7 +86,7 @@ If you want to unset a relation (set it to null), simply pass `null` to a `set` 
 // this code unsets category of a given post
 await dataSource
     .createQueryBuilder()
-    .relation(Post, "categories")
+    .relation(Post, "category")
     .of(post) // you can use just post id as well
     .set(null)
 ```
