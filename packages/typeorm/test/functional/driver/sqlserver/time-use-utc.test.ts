@@ -5,8 +5,9 @@ import {
     closeTestingConnections,
     createTestingConnections,
     reloadTestingDatabases,
+    setupTestingConnections,
 } from "../../../utils/test-utils"
-import type { DataSource } from "../../../../src"
+import { DataSource } from "../../../../src"
 import { Shift } from "./entity/Shift"
 
 // https://github.com/typeorm/typeorm/issues/10403
@@ -264,3 +265,65 @@ for (const useUTC of [true, false]) {
             ))
     })
 }
+
+describe("driver > sqlserver > time columns with useUTC in options and extra.options", () => {
+    let originalTZ: string | undefined
+
+    before(() => {
+        originalTZ = process.env.TZ
+        process.env.TZ = "Asia/Kolkata"
+    })
+
+    after(() => {
+        if (originalTZ === undefined) delete process.env.TZ
+        else process.env.TZ = originalTZ
+    })
+
+    for (const [name, extra, useUTC] of [
+        ["no extra.options", {}, true],
+        ["extra.options undefined", { options: undefined }, false],
+        ["extra.options null", { options: null }, false],
+        ["extra.options empty", { options: {} }, false],
+        ["useUTC off in extra.options", { options: { useUTC: false } }, false],
+        ["useUTC on in extra.options", { options: { useUTC: true } }, true],
+    ] as const) {
+        it(`should store and read a time as given with useUTC on in options and ${name}`, () =>
+            Promise.all(
+                setupTestingConnections({
+                    entities: [Shift],
+                    enabledDrivers: ["mssql"],
+                    schemaCreate: true,
+                    dropSchema: true,
+                }).map(async (options) => {
+                    const dataSource = new DataSource({
+                        ...options,
+                        options: { useUTC: true },
+                        extra: { ...options.extra, ...extra },
+                    } as typeof options)
+                    await dataSource.initialize()
+                    try {
+                        const shift = new Shift()
+                        shift.startsAt = "08:15:30"
+                        await dataSource.manager.save(shift)
+
+                        const [row] = await dataSource.query(
+                            `SELECT "startsAt", CONVERT(varchar(8), "startsAt", 108) AS "stored" FROM "shift"`,
+                        )
+                        expect(row.stored).to.equal("08:15:30")
+                        // the client returns the time in the UTC fields when useUTC is on
+                        expect(row.startsAt.getUTCHours() === 8).to.equal(
+                            useUTC,
+                        )
+
+                        const loadedShift =
+                            await dataSource.manager.findOneByOrFail(Shift, {
+                                id: shift.id,
+                            })
+                        expect(loadedShift.startsAt).to.equal("08:15:30")
+                    } finally {
+                        await dataSource.destroy()
+                    }
+                }),
+            ))
+    }
+})

@@ -92,6 +92,11 @@ export class SqlServerDriver implements Driver {
      */
     slaves: any[] = []
 
+    /**
+     * The `useUTC` option passed to the mssql client, set in createPool.
+     */
+    protected useUTC = false
+
     // -------------------------------------------------------------------------
     // Public Implemented Properties
     // -------------------------------------------------------------------------
@@ -637,11 +642,7 @@ export class SqlServerDriver implements Driver {
                 utc: columnMetadata.utc,
             })
         } else if (columnMetadata.type === "time") {
-            value = DateUtils.mixedTimeToString(
-                value,
-                false,
-                this.isUseUtcEnabled(),
-            )
+            value = DateUtils.mixedTimeToString(value, false, this.useUTC)
         } else if (columnMetadata.type === "simple-array") {
             value = DateUtils.stringToSimpleArray(value)
         } else if (columnMetadata.type === "simple-json") {
@@ -1216,23 +1217,12 @@ export class SqlServerDriver implements Driver {
     }
 
     /**
-     * Checks if the `useUTC` option is passed to the mssql client, see createPool.
-     *
-     * @returns true when `useUTC` is enabled
-     */
-    protected isUseUtcEnabled(): boolean {
-        const options = this.options.extra?.options ?? this.options.options
-        return options?.useUTC === true
-    }
-
-    /**
      * Converts a time string or Date into the Date the mssql client sends as the given local time.
      *
      * @param value time string or Date
      * @returns the Date to send, or the value itself when it is neither a string nor a Date
      */
     protected prepareTimeValue(value: unknown): unknown {
-        const useUTC = this.isUseUtcEnabled()
         const parts =
             typeof value === "string"
                 ? /^(\d+):(\d+)(?::(\d+)(?:\.(\d+))?)?$/.exec(value)
@@ -1247,7 +1237,7 @@ export class SqlServerDriver implements Driver {
                 // cut to milliseconds, rounding could pass midnight
                 parseInt(fraction.slice(0, 3).padEnd(3, "0")),
             ] as const
-            return useUTC
+            return this.useUTC
                 ? new Date(Date.UTC(1970, 0, 1, ...fields))
                 : new Date(1970, 0, 1, ...fields)
         }
@@ -1255,7 +1245,7 @@ export class SqlServerDriver implements Driver {
         const time = DateUtils.mixedTimeToDate(value)
         // a string is set on the current date, which keeps its milliseconds
         if (typeof value === "string") time.setMilliseconds(0)
-        if (time instanceof Date && useUTC) {
+        if (time instanceof Date && this.useUTC) {
             const utcTime = new Date(
                 Date.UTC(
                     1970,
@@ -1342,6 +1332,7 @@ export class SqlServerDriver implements Driver {
         } else if (!connectionOptions.options.useUTC) {
             Object.assign(connectionOptions.options, { useUTC: false })
         }
+        this.useUTC = Boolean(connectionOptions.options.useUTC)
 
         // Match the next release of tedious for configuration options
         // Also prevents warning messages.
