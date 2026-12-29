@@ -4595,7 +4595,10 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                             // this
                             //     .addSelect(qb.getSql(), relation.propertyAliasName + "_cnt")
                             //     .andWhere(this.escape(relation.propertyAliasName + "_cnt") + " " + sqlOperator + " " + parseInt(where[key].value));
-                            this.andWhere(
+                            // Push into the current where item's conditions:
+                            // in a where array this count belongs to its item
+                            // (ORed with the others), not to the whole query.
+                            andConditions.push(
                                 qb.getSql() +
                                     " " +
                                     sqlOperator +
