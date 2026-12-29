@@ -1,6 +1,7 @@
 import "reflect-metadata"
 import { expect } from "chai"
 import type { DataSource } from "../../../../src/data-source/DataSource"
+import { MigrationExecutor } from "../../../../src/migration/MigrationExecutor"
 import type { MigrationInterface } from "../../../../src/migration/MigrationInterface"
 import type { QueryRunner } from "../../../../src/query-runner/QueryRunner"
 import {
@@ -94,6 +95,34 @@ describe("migrations > failed migration", () => {
                     .should.be.rejectedWith("down failed")
 
                 await expectForeignKeysEnforced(dataSource)
+            }),
+        ))
+
+    it("throws the migration error when afterMigration fails too", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const queryRunner = dataSource.createQueryRunner()
+                queryRunner.afterMigration = () =>
+                    Promise.reject(new Error("afterMigration failed"))
+                const executor = new MigrationExecutor(dataSource, queryRunner)
+                executor.transaction = "none"
+
+                try {
+                    const [migration] = await executor.getPendingMigrations()
+                    await executor
+                        .executeMigration(migration)
+                        .should.be.rejectedWith("up failed")
+
+                    executor.fake = true
+                    await executor.executePendingMigrations()
+                    executor.fake = false
+                    await executor
+                        .undoLastMigration()
+                        .should.be.rejectedWith("down failed")
+                } finally {
+                    await queryRunner.query(`PRAGMA foreign_keys = ON`)
+                    await queryRunner.release()
+                }
             }),
         ))
 })

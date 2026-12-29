@@ -85,9 +85,15 @@ export class MigrationExecutor {
             await queryRunner.beforeMigration()
             try {
                 await (migration.instance as any).up(queryRunner)
-            } finally {
-                await queryRunner.afterMigration()
+            } catch (err) {
+                try {
+                    // we throw original error even if afterMigration thrown an error
+                    await queryRunner.afterMigration()
+                } catch (afterMigrationError) {}
+
+                throw err
             }
+            await queryRunner.afterMigration()
             await this.insertExecutedMigration(queryRunner, migration)
 
             return migration
@@ -475,9 +481,15 @@ export class MigrationExecutor {
                 await queryRunner.beforeMigration()
                 try {
                     await migrationToRevert.instance!.down(queryRunner)
-                } finally {
-                    await queryRunner.afterMigration()
+                } catch (err) {
+                    try {
+                        // we throw original error even if afterMigration thrown an error
+                        await queryRunner.afterMigration()
+                    } catch (afterMigrationError) {}
+
+                    throw err
                 }
+                await queryRunner.afterMigration()
             }
 
             await this.deleteExecutedMigration(queryRunner, migrationToRevert)
