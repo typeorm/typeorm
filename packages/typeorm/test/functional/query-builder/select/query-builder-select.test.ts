@@ -186,6 +186,20 @@ describe("query builder > select", () => {
         }
     })
 
+    // https://github.com/typeorm/typeorm/issues/11608
+    it("should not select the same expression twice", () => {
+        for (const dataSource of dataSources) {
+            const sql = dataSource
+                .createQueryBuilder(Post, "post")
+                .select("post.id")
+                .addSelect("post.id")
+                .disableEscaping()
+                .getSql()
+
+            expect(sql).to.equal("SELECT post.id AS post_id FROM post post")
+        }
+    })
+
     describe("with relations and where clause", () => {
         describe("many-to-one", () => {
             it("should craft query with exact value", () => {
