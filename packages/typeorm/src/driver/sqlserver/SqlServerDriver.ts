@@ -1102,14 +1102,13 @@ export class SqlServerDriver implements Driver {
             return value
         }
 
-        // other strings are left to the mssql client, which reads them as a date and time
-        const isTimeString =
-            /^([01]?\d|2[0-3]):[0-5]?\d(:[0-5]?\d(\.\d+)?)?$/.test(value)
-        if (
-            column.type === "time" &&
-            (typeof value !== "string" || isTimeString)
-        )
-            value = this.prepareTimeValue(value)
+        if (column.type === "time") {
+            // other strings are left to the mssql client, which reads them as a date and time
+            const isTimeString =
+                /^([01]?\d|2[0-3]):[0-5]?\d(:[0-5]?\d(\.\d+)?)?$/.test(value)
+            if (typeof value !== "string" || isTimeString)
+                value = this.prepareTimeValue(value)
+        }
 
         return this.parametrizeValue(column, value)
     }
