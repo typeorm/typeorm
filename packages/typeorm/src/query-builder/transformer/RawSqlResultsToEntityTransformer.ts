@@ -5,8 +5,6 @@ import type { ColumnMetadata } from "../../metadata/ColumnMetadata"
 import type { EntityMetadata } from "../../metadata/EntityMetadata"
 import type { RelationMetadata } from "../../metadata/RelationMetadata"
 import type { QueryRunner } from "../../query-runner/QueryRunner"
-import { ObjectUtils } from "../../util/ObjectUtils"
-import { isUint8Array, uint8ArrayToHex } from "../../util/Uint8ArrayUtils"
 import { OrmUtils } from "../../util/OrmUtils"
 import type { Alias } from "../Alias"
 import type { QueryExpressionMap } from "../QueryExpressionMap"
@@ -133,30 +131,9 @@ export class RawSqlResultsToEntityTransformer {
 
             if (primaryKeysSelected) {
                 // Use primary key based grouping when available
-                const keyValues = keys.map((key) => {
-                    const keyValue = rawResult[key]
-
-                    if (isUint8Array(keyValue)) {
-                        return uint8ArrayToHex(keyValue)
-                    }
-
-                    if (ObjectUtils.isObject(keyValue)) {
-                        return JSON.stringify(keyValue)
-                    }
-
-                    if (
-                        typeof keyValue === "number" &&
-                        !Number.isFinite(keyValue)
-                    ) {
-                        // JSON turns non-finite numbers into null; a nested tuple
-                        // also keeps them distinct from literal string values.
-                        return [keyValue.toString()]
-                    }
-
-                    return typeof keyValue === "bigint"
-                        ? keyValue.toString()
-                        : keyValue
-                })
+                const keyValues = keys.map((key) =>
+                    OrmUtils.serializeKeyValue(rawResult[key]),
+                )
                 id =
                     keys.length === 1
                         ? keyValues.join("_")
