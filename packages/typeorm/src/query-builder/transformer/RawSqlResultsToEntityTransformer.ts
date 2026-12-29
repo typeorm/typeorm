@@ -11,6 +11,10 @@ import { OrmUtils } from "../../util/OrmUtils"
 import type { Alias } from "../Alias"
 import type { QueryExpressionMap } from "../QueryExpressionMap"
 import type { RelationIdLoadResult } from "../relation-id/RelationIdLoadResult"
+import {
+    markSoftDeletedRelationId,
+    SOFT_DELETED_RELATION_ID_ALIAS,
+} from "../relation-id/SoftDeletedRelationIds"
 
 /**
  * Transforms raw sql results returned from the database into entity object.
@@ -645,6 +649,14 @@ export class RawSqlResultsToEntityTransformer {
                                 )
                         }
                     }
+
+                    // remember which many-to-many related entities are soft-deleted
+                    if (
+                        relation.isManyToMany &&
+                        result[SOFT_DELETED_RELATION_ID_ALIAS] !== undefined &&
+                        result[SOFT_DELETED_RELATION_ID_ALIAS] !== null
+                    )
+                        markSoftDeletedRelationId(idMap)
 
                     // If an idMap is found, set it in the aggregator under the correct hash
                     if (idMap !== undefined) {

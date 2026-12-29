@@ -6,6 +6,7 @@ import type { QueryRunner } from "../../query-runner/QueryRunner"
 import { DriverUtils } from "../../driver/DriverUtils"
 import { TypeORMError } from "../../error/TypeORMError"
 import { OrmUtils } from "../../util/OrmUtils"
+import { SOFT_DELETED_RELATION_ID_ALIAS } from "./SoftDeletedRelationIds"
 
 export class RelationIdLoader {
     // -------------------------------------------------------------------------
@@ -363,6 +364,17 @@ export class RelationIdLoader {
                         joinColumn.databaseName,
                     ).addOrderBy(junctionAlias + "." + joinColumn.propertyPath)
                 })
+
+                // soft-deleted related entities are listed too, select their delete date to tell them apart
+                const deleteDateColumn =
+                    relationIdAttr.joinInverseSideMetadata.deleteDateColumn
+                if (this.withDeleted && deleteDateColumn)
+                    qb.addSelect(
+                        inverseSideTableAlias +
+                            "." +
+                            deleteDateColumn.propertyPath,
+                        SOFT_DELETED_RELATION_ID_ALIAS,
+                    )
 
                 qb.from(inverseSideTableName, inverseSideTableAlias)
                     .innerJoin(junctionTableName, junctionAlias, condition)

@@ -272,7 +272,7 @@ describe("cascades > soft-remove", () => {
             }),
         ))
 
-    it("save removes many-to-many junction row when soft-deleted entity is excluded from relation array", async () =>
+    it("save keeps many-to-many junction row when soft-deleted entity is excluded from relation array", async () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
                 // create photos and user with many-to-many binding
@@ -296,9 +296,9 @@ describe("cascades > soft-remove", () => {
                 expect(activePhotos.length).to.equal(1)
                 expect(activePhotos[0].name).to.equal("active-photo")
 
-                // save user with only photo1 — photo2 is explicitly excluded
-                // the junction row for soft-deleted photo2 should be removed
-                // because the relation array no longer includes it
+                // save user with only photo1 — photo2 is excluded from the array
+                // the junction row for soft-deleted photo2 must be kept: the array
+                // loaded without withDeleted never contained it (#13152)
                 const loadedUser = await dataSource.manager.findOneOrFail(
                     User,
                     {
@@ -309,7 +309,7 @@ describe("cascades > soft-remove", () => {
                 loadedUser.manyToManyPhotos = [photo1]
                 await dataSource.manager.save(loadedUser)
 
-                // verify junction: user should only have photo1
+                // verify junction: the row for photo2 is still there
                 const userWithPhotos = await dataSource.manager.findOneOrFail(
                     User,
                     {
@@ -318,10 +318,11 @@ describe("cascades > soft-remove", () => {
                         withDeleted: true,
                     },
                 )
-                expect(userWithPhotos.manyToManyPhotos.length).to.equal(1)
-                expect(userWithPhotos.manyToManyPhotos[0].name).to.equal(
-                    "active-photo",
-                )
+                expect(
+                    userWithPhotos.manyToManyPhotos
+                        .map((photo) => photo.name)
+                        .sort(),
+                ).to.eql(["active-photo", "photo-to-soft-delete"])
             }),
         ))
 })
