@@ -2182,22 +2182,30 @@ export class PostgresQueryRunner
 
                 if (newColumn.generationStrategy === "uuid") {
                     if (newColumn.isGenerated === true) {
+                        // mark default as changed to prevent double update
+                        defaultValueChanged = true
                         upQueries.push(
                             new Query(
                                 `ALTER TABLE ${this.escapePath(
                                     table,
                                 )} ALTER COLUMN "${
                                     newColumn.name
-                                }" SET DEFAULT ${this.driver.uuidGenerator}`,
+                                }" SET DEFAULT ${
+                                    newColumn.default ??
+                                    this.driver.uuidGenerator
+                                }`,
                             ),
                         )
                         downQueries.push(
                             new Query(
                                 `ALTER TABLE ${this.escapePath(
                                     table,
-                                )} ALTER COLUMN "${
-                                    newColumn.name
-                                }" DROP DEFAULT`,
+                                )} ALTER COLUMN "${newColumn.name}" ${
+                                    oldColumn.default !== null &&
+                                    oldColumn.default !== undefined
+                                        ? `SET DEFAULT ${oldColumn.default}`
+                                        : "DROP DEFAULT"
+                                }`,
                             ),
                         )
                     } else {
@@ -2299,6 +2307,34 @@ export class PostgresQueryRunner
                         )
                     }
                 }
+            }
+
+            // a built-in uuid generator loads without its default, so it never equals a custom one
+            if (
+                oldColumn.isGenerated &&
+                newColumn.isGenerated &&
+                newColumn.generationStrategy === "uuid" &&
+                newColumn.default !== oldColumn.default
+            ) {
+                defaultValueChanged = true
+                upQueries.push(
+                    new Query(
+                        `ALTER TABLE ${this.escapePath(table)} ALTER COLUMN "${
+                            newColumn.name
+                        }" SET DEFAULT ${
+                            newColumn.default ?? this.driver.uuidGenerator
+                        }`,
+                    ),
+                )
+                downQueries.push(
+                    new Query(
+                        `ALTER TABLE ${this.escapePath(table)} ALTER COLUMN "${
+                            newColumn.name
+                        }" SET DEFAULT ${
+                            oldColumn.default ?? this.driver.uuidGenerator
+                        }`,
+                    ),
+                )
             }
 
             // the default might have changed when the enum changed
@@ -4166,9 +4202,7 @@ export class PostgresQueryRunner
                                     tableColumn.isGenerated = true
                                     tableColumn.generationStrategy = "increment"
                                 } else if (
-                                    dbColumn["column_default"] ===
-                                        "gen_random_uuid()" ||
-                                    /^uuid_generate_v\d\(\)/.test(
+                                    this.driver.isUuidGenerator(
                                         dbColumn["column_default"],
                                     )
                                 ) {
