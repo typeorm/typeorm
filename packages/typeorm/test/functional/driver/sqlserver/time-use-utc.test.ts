@@ -1,5 +1,6 @@
 import "reflect-metadata"
 import { expect } from "chai"
+import sinon from "sinon"
 import {
     closeTestingConnections,
     createTestingConnections,
@@ -96,6 +97,63 @@ for (const useUTC of [true, false]) {
                             { startsAt },
                         )
                         expect(foundShift?.id).to.equal(shift.id)
+                    }
+                }),
+            ))
+
+        it("should store and find a time that the clocks skip today", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    process.env.TZ = "America/New_York"
+                    const clock = sinon.useFakeTimers({
+                        now: new Date("2026-03-08T12:00:00-04:00"),
+                        toFake: ["Date"],
+                    })
+                    try {
+                        const shift = new Shift()
+                        shift.startsAt = "02:10:15"
+                        await dataSource.manager.save(shift)
+
+                        expect(await getStoredTime(dataSource)).to.equal(
+                            "02:10:15",
+                        )
+
+                        const foundShift = await dataSource.manager.findOneBy(
+                            Shift,
+                            { startsAt: "02:10:15" },
+                        )
+                        expect(foundShift?.id).to.equal(shift.id)
+                    } finally {
+                        clock.restore()
+                        process.env.TZ = "Asia/Kolkata"
+                    }
+                }),
+            ))
+
+        it("should store and find a time string without seconds", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const clock = sinon.useFakeTimers({
+                        now: new Date("2026-06-01T12:14:35Z"),
+                        toFake: ["Date"],
+                    })
+                    try {
+                        const shift = new Shift()
+                        shift.startsAt = "08:15"
+                        await dataSource.manager.save(shift)
+
+                        expect(await getStoredTime(dataSource)).to.equal(
+                            "08:15:00",
+                        )
+
+                        clock.setSystemTime(new Date("2026-06-01T12:14:46Z"))
+                        const foundShift = await dataSource.manager.findOneBy(
+                            Shift,
+                            { startsAt: "08:15" },
+                        )
+                        expect(foundShift?.id).to.equal(shift.id)
+                    } finally {
+                        clock.restore()
                     }
                 }),
             ))

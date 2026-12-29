@@ -1233,24 +1233,30 @@ export class SqlServerDriver implements Driver {
      * @returns the Date to send, or the value itself when it is neither a string nor a Date
      */
     protected prepareTimeValue(value: unknown): unknown {
-        const time = DateUtils.mixedTimeToDate(value)
-        if (typeof value === "string") {
-            // a time string is set on the current date, which keeps its milliseconds
-            const parts = /^(\d+):(\d+):(\d+)\.(\d+)$/.exec(value)
-            if (parts) {
-                const [, hours, minutes, seconds, fraction] = parts
-                time.setHours(
-                    parseInt(hours),
-                    parseInt(minutes),
-                    parseInt(seconds),
-                    // cut to milliseconds, rounding could pass midnight
-                    parseInt(fraction.slice(0, 3).padEnd(3, "0")),
-                )
-            } else {
-                time.setMilliseconds(0)
-            }
+        const useUTC = this.isUseUtcEnabled()
+        const parts =
+            typeof value === "string"
+                ? /^(\d+):(\d+)(?::(\d+)(?:\.(\d+))?)?$/.exec(value)
+                : null
+        if (parts) {
+            // set on a fixed date, because the clocks could skip this time today
+            const [, hours, minutes, seconds = "0", fraction = ""] = parts
+            const fields = [
+                parseInt(hours),
+                parseInt(minutes),
+                parseInt(seconds),
+                // cut to milliseconds, rounding could pass midnight
+                parseInt(fraction.slice(0, 3).padEnd(3, "0")),
+            ] as const
+            return useUTC
+                ? new Date(Date.UTC(1970, 0, 1, ...fields))
+                : new Date(1970, 0, 1, ...fields)
         }
-        if (time instanceof Date && this.isUseUtcEnabled()) {
+
+        const time = DateUtils.mixedTimeToDate(value)
+        // a string is set on the current date, which keeps its milliseconds
+        if (typeof value === "string") time.setMilliseconds(0)
+        if (time instanceof Date && useUTC) {
             return new Date(
                 Date.UTC(
                     1970,
