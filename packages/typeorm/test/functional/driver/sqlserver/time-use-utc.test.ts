@@ -175,6 +175,33 @@ for (const useUTC of [true, false]) {
                 }),
             ))
 
+        it("should store and find the nanosecondDelta of a Date", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    // not enumerable, the mssql client reads it anyway
+                    const createDate = () =>
+                        Object.defineProperty(
+                            new Date(2026, 5, 1, 8, 15, 30, 250),
+                            "nanosecondDelta",
+                            { value: 0.0001234 },
+                        )
+                    const shift = new Shift()
+                    shift.startsAt = createDate()
+                    await dataSource.manager.save(shift)
+
+                    const [row] = await dataSource.query(
+                        `SELECT CAST("startsAt" AS varchar(16)) AS "startsAt" FROM "shift"`,
+                    )
+                    expect(row.startsAt).to.equal("08:15:30.2501234")
+
+                    const foundShift = await dataSource.manager.findOneBy(
+                        Shift,
+                        { startsAt: createDate() },
+                    )
+                    expect(foundShift?.id).to.equal(shift.id)
+                }),
+            ))
+
         it("should find a time saved as a Date by an equal Date", () =>
             Promise.all(
                 dataSources.map(async (dataSource) => {

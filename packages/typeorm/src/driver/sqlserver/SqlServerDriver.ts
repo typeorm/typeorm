@@ -1256,7 +1256,7 @@ export class SqlServerDriver implements Driver {
         // a string is set on the current date, which keeps its milliseconds
         if (typeof value === "string") time.setMilliseconds(0)
         if (time instanceof Date && useUTC) {
-            return new Date(
+            const utcTime = new Date(
                 Date.UTC(
                     1970,
                     0,
@@ -1267,6 +1267,9 @@ export class SqlServerDriver implements Driver {
                     time.getMilliseconds(),
                 ),
             )
+            // the mssql client adds the nanosecondDelta of a Date to its time
+            const { nanosecondDelta } = time as { nanosecondDelta?: number }
+            return Object.assign(utcTime, { nanosecondDelta })
         }
         return time
     }
