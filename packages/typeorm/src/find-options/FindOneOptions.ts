@@ -51,6 +51,8 @@ export interface FindOneOptions<Entity = any> {
     /**
      * Indicates what locking mode should be used.
      *
+     * Note: The "optimistic" mode works only with `findOne` and `findOneOrFail`
+     *
      * Note: For lock tables, you must specify the table names and not the relation names
      */
     lock?:
