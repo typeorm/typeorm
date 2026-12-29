@@ -71,7 +71,7 @@ describe("migrations > revert > foreign keys", () => {
         Promise.all(
             dataSources.map(async (dataSource) => {
                 await dataSource.runMigrations()
-                const queryRunner = dataSource.createQueryRunner()
+                await using queryRunner = dataSource.createQueryRunner()
                 sinon
                     .stub(queryRunner, "commitTransaction")
                     .rejects(new Error("commit failed"))
@@ -88,6 +88,27 @@ describe("migrations > revert > foreign keys", () => {
                 await expectForeignKeysEnforced(dataSource)
             }),
         ))
+
+    for (const event of [
+        "beforeTransactionStart",
+        "afterTransactionStart",
+    ] as const) {
+        it(`should enforce foreign keys after a subscriber fails in ${event}`, () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    await dataSource.runMigrations()
+                    sinon.replace(dataSource, "subscribers", [
+                        { [event]: () => Promise.reject(new Error(event)) },
+                    ])
+
+                    await dataSource
+                        .undoLastMigration()
+                        .should.be.rejectedWith(event)
+
+                    await expectForeignKeysEnforced(dataSource)
+                }),
+            ))
+    }
 
     it("should not roll back a transaction opened by the caller", () =>
         Promise.all(
@@ -112,7 +133,7 @@ describe("migrations > revert > foreign keys", () => {
             dataSources.map(async (dataSource) => {
                 // the column is never added, so dropping it fails
                 await dataSource.runMigrations({ fake: true })
-                const queryRunner = dataSource.createQueryRunner()
+                await using queryRunner = dataSource.createQueryRunner()
                 sinon.stub(queryRunner, "afterMigration").rejects()
                 const release = sinon.spy(queryRunner, "release")
 
