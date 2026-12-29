@@ -5,9 +5,12 @@ import { ObjectUtils } from "../../util/ObjectUtils"
 
 /**
  * Serializes an entity id value into a stable lookup key. Returns undefined
- * for values that must use the linear compareIds-compatible fallback.
+ * for values that must use the compareIds-compatible fallback.
  */
-function serializeIdValue(value: unknown): string | undefined {
+function serializeIdValue(
+    value: unknown,
+    ancestors: Set<object> = new Set(),
+): string | undefined {
     if (value === null) return "null"
 
     switch (typeof value) {
@@ -25,27 +28,41 @@ function serializeIdValue(value: unknown): string | undefined {
         case "function":
             return undefined
         case "object": {
+            if (ancestors.has(value)) return undefined
             if (Array.isArray(value)) {
-                const items = value.map(serializeIdValue)
-                return items.every((item) => item !== undefined)
-                    ? `a:[${items.join(",")}]`
-                    : undefined
+                ancestors.add(value)
+                try {
+                    const items = value.map((item) =>
+                        serializeIdValue(item, ancestors),
+                    )
+                    return items.every((item) => item !== undefined)
+                        ? `a:[${items.join(",")}]`
+                        : undefined
+                } finally {
+                    ancestors.delete(value)
+                }
             }
             if (value instanceof Date) {
                 return `d:${value.toString()}`
             }
             const prototype = Object.getPrototypeOf(value)
             if (prototype === Object.prototype || prototype === null) {
-                const keys = Object.keys(value).sort()
-                const entries: string[] = []
-                for (const key of keys) {
-                    const serialized = serializeIdValue(
-                        (value as ObjectLiteral)[key],
-                    )
-                    if (serialized === undefined) return undefined
-                    entries.push(`${JSON.stringify(key)}:${serialized}`)
+                ancestors.add(value)
+                try {
+                    const keys = Object.keys(value).sort()
+                    const entries: string[] = []
+                    for (const key of keys) {
+                        const serialized = serializeIdValue(
+                            (value as ObjectLiteral)[key],
+                            ancestors,
+                        )
+                        if (serialized === undefined) return undefined
+                        entries.push(`${JSON.stringify(key)}:${serialized}`)
+                    }
+                    return `o:{${entries.join(",")}}`
+                } finally {
+                    ancestors.delete(value)
                 }
-                return `o:{${entries.join(",")}}`
             }
             return undefined
         }
@@ -78,11 +95,14 @@ export class CascadesSubjectBuilder {
 
     protected subjectByEntity = new Map<ObjectLiteral, Subject>()
 
+    protected subjectOrder = new Map<Subject, number>()
+
     protected subjectIndices = new Map<
         EntityMetadata["target"],
         {
             metadata: EntityMetadata
             byId: Map<string, Subject[]>
+            unkeyed: Subject[]
         }
     >()
 
@@ -265,13 +285,26 @@ export class CascadesSubjectBuilder {
             })
         }
 
+        let match: Subject | undefined
+        let matchOrder = Number.POSITIVE_INFINITY
+        const consider = (subject: Subject) => {
+            const order = this.subjectOrder.get(subject)!
+            if (order >= matchOrder) return
+            if (
+                subject.metadata.compareEntities(
+                    subject.entityWithFulfilledIds!,
+                    entity,
+                )
+            ) {
+                match = subject
+                matchOrder = order
+            }
+        }
+
         const bucket = targetIndex.byId.get(idKey)
-        return bucket?.find((subject) =>
-            subject.metadata.compareEntities(
-                subject.entityWithFulfilledIds!,
-                entity,
-            ),
-        )
+        bucket?.forEach(consider)
+        targetIndex.unkeyed.forEach(consider)
+        return match
     }
 
     /**
@@ -282,6 +315,9 @@ export class CascadesSubjectBuilder {
     protected indexSubject(subject: Subject): void {
         if (!subject.entity) return
 
+        if (!this.subjectOrder.has(subject)) {
+            this.subjectOrder.set(subject, this.subjectOrder.size)
+        }
         if (!this.subjectByEntity.has(subject.entity)) {
             this.subjectByEntity.set(subject.entity, subject)
         }
@@ -289,7 +325,11 @@ export class CascadesSubjectBuilder {
         const target = subject.metadata.target
         let targetIndex = this.subjectIndices.get(target)
         if (!targetIndex) {
-            targetIndex = { metadata: subject.metadata, byId: new Map() }
+            targetIndex = {
+                metadata: subject.metadata,
+                byId: new Map(),
+                unkeyed: [],
+            }
             this.subjectIndices.set(target, targetIndex)
         }
 
@@ -299,7 +339,10 @@ export class CascadesSubjectBuilder {
         if (!idMap) return
 
         const idKey = getIdKey(idMap)
-        if (idKey === undefined) return
+        if (idKey === undefined) {
+            targetIndex.unkeyed.push(subject)
+            return
+        }
 
         let bucket = targetIndex.byId.get(idKey)
         if (!bucket) {
