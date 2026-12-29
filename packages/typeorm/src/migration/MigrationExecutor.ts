@@ -453,19 +453,22 @@ export class MigrationExecutor {
         )
         this.dataSource.logger.logSchemaBuild(`Now reverting it...`)
 
-        // start transaction if its not started yet
         let transactionStartedByUs = false
-        if (this.transaction !== "none" && !queryRunner.isTransactionActive) {
-            await queryRunner.startTransaction()
-            transactionStartedByUs = true
-        }
 
         try {
-            if (!this.fake) {
-                await queryRunner.beforeMigration()
-                await migrationToRevert.instance!.down(queryRunner)
-                await queryRunner.afterMigration()
+            // sqlite can only switch foreign keys off outside of a transaction
+            if (!this.fake) await queryRunner.beforeMigration()
+
+            // start transaction if its not started yet
+            if (
+                this.transaction !== "none" &&
+                !queryRunner.isTransactionActive
+            ) {
+                await queryRunner.startTransaction()
+                transactionStartedByUs = true
             }
+
+            if (!this.fake) await migrationToRevert.instance!.down(queryRunner)
 
             await this.deleteExecutedMigration(queryRunner, migrationToRevert)
             this.dataSource.logger.logSchemaBuild(
@@ -476,6 +479,8 @@ export class MigrationExecutor {
 
             // commit transaction if we started it
             if (transactionStartedByUs) await queryRunner.commitTransaction()
+
+            if (!this.fake) await queryRunner.afterMigration()
         } catch (err) {
             // rollback transaction if we started it
             if (transactionStartedByUs) {
@@ -483,6 +488,14 @@ export class MigrationExecutor {
                     // we throw original error even if rollback thrown an error
                     await queryRunner.rollbackTransaction()
                 } catch (rollbackError) {}
+            }
+
+            if (!this.fake) {
+                try {
+                    await queryRunner.afterMigration()
+                } catch {
+                    // we throw original error even if this one fails too
+                }
             }
 
             throw err
