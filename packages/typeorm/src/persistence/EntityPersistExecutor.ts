@@ -126,6 +126,34 @@ export class EntityPersistExecutor {
                     new OneToManySubjectBuilder(subjects).build()
                     new OneToOneInverseSideSubjectBuilder(subjects).build()
                     new ManyToManySubjectBuilder(subjects).build()
+
+                    // Orphaned rows marked for deletion during save are created without
+                    // a loaded databaseEntity, so load their many-to-many relation IDs
+                    // and schedule junction row removals before deleting the orphans.
+                    const orphanRemovalSubjectsWithManyToMany = subjects.filter(
+                        (subject) =>
+                            subject.mustBeRemoved &&
+                            !subject.metadata.isJunction &&
+                            subject.metadata.manyToManyRelations.some(
+                                (relation) =>
+                                    relation.persistenceEnabled !== false,
+                            ),
+                    )
+                    if (orphanRemovalSubjectsWithManyToMany.length > 0) {
+                        await new SubjectDatabaseEntityLoader(
+                            queryRunner,
+                            orphanRemovalSubjectsWithManyToMany,
+                        ).load("remove")
+                        const manyToManySubjectBuilder =
+                            new ManyToManySubjectBuilder(subjects)
+                        orphanRemovalSubjectsWithManyToMany.forEach(
+                            (subject) => {
+                                manyToManySubjectBuilder.buildForAllRemoval(
+                                    subject,
+                                )
+                            },
+                        )
+                    }
                 } else {
                     subjects.forEach((subject) => {
                         if (subject.mustBeRemoved) {
