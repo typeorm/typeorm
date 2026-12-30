@@ -34,6 +34,7 @@ describe("schema builder > column > change > floating point default", () => {
                 expect(measurement.doublePrecision).to.equal(-2.75)
                 expect(measurement.real).to.equal(0.5)
                 expect(measurement.rounded).to.be.closeTo(Math.PI, 1e-5)
+                expect(measurement.singlePrecision).to.be.closeTo(10, 1e-4)
                 expect(measurement.small).to.equal(1e-7)
                 expect(measurement.large).to.equal(1.5e25)
                 expect(measurement.withScale).to.equal(10.5)
@@ -53,29 +54,44 @@ describe("schema builder > column > change > floating point default", () => {
             }),
         ))
 
-    it("should recognize a changed default value", () =>
-        Promise.all(
-            dataSources.map(async (dataSource) => {
-                const column = dataSource
-                    .getMetadata(Measurement)
-                    .findColumnWithPropertyName("float")!
-                column.default = 10.6
+    for (const { property, value } of [
+        { property: "float", value: 10.6 },
+        { property: "double", value: 0.1000001 },
+        { property: "withScale", value: 10.51 },
+        { property: "largeWithScale", value: 12345.61 },
+        { property: "largeWithScale", value: 12345.62 },
+    ]) {
+        it(`should recognize the changed default value ${value} of "${property}"`, () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const column = dataSource
+                        .getMetadata(Measurement)
+                        .findColumnWithPropertyName(property)!
+                    const previousDefault = column.default
 
-                try {
-                    await dataSource.synchronize()
+                    try {
+                        if (property === "largeWithScale") {
+                            // differs from both values only after the 6th digit
+                            column.default = 12345.6
+                            await dataSource.synchronize()
+                        }
 
-                    await using queryRunner = dataSource.createQueryRunner()
-                    const table = await queryRunner.getTable("measurement")
-                    expect(
-                        Number(
-                            table!
-                                .findColumnByName("float")!
-                                .default.replaceAll("'", ""),
-                        ),
-                    ).to.equal(10.6)
-                } finally {
-                    column.default = 10.5
-                }
-            }),
-        ))
+                        column.default = value
+                        await dataSource.synchronize()
+
+                        await using queryRunner = dataSource.createQueryRunner()
+                        const table = await queryRunner.getTable("measurement")
+                        expect(
+                            Number(
+                                table!
+                                    .findColumnByName(property)!
+                                    .default.replaceAll("'", ""),
+                            ),
+                        ).to.equal(value)
+                    } finally {
+                        column.default = previousDefault
+                    }
+                }),
+            ))
+    }
 })

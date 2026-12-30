@@ -24,6 +24,9 @@ export class Measurement {
     @Column("float", { default: Math.PI })
     rounded: number
 
+    @Column("float", { default: 10.00005001 })
+    singlePrecision: number
+
     @Column("double", { default: 1e-7 })
     small: number
 
@@ -32,6 +35,9 @@ export class Measurement {
 
     @Column("float", { default: 10.5, precision: 5, scale: 2 })
     withScale: number
+
+    @Column("float", { default: 1234567.89, precision: 10, scale: 2 })
+    largeWithScale: number
 
     @Column("decimal", { default: 10, precision: 5 })
     decimal: number

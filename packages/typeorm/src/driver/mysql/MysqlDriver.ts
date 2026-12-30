@@ -1286,16 +1286,19 @@ export class MysqlDriver implements Driver {
             return false
         }
 
-        // the database has its own notation for floating point numbers, e.g. "0.0000001" for 1e-7,
-        // and shows only 6 significant digits of a "float"
+        // the database has its own notation for floating point numbers, e.g. "0.0000001" for 1e-7
         const metadataNumber = Number(defaultValue?.replaceAll("'", ""))
         const databaseNumber = Number(tableColumn.default.replaceAll("'", ""))
 
-        return (
-            metadataNumber === databaseNumber ||
-            (tableColumn.type === "float" &&
-                metadataNumber.toPrecision(6) === databaseNumber.toPrecision(6))
-        )
+        if (metadataNumber === databaseNumber || tableColumn.type !== "float") {
+            return metadataNumber === databaseNumber
+        }
+
+        // a "float" is stored with single precision, and MySQL shows 6 significant digits of it if it has no scale
+        const storedNumber = Math.fround(metadataNumber)
+        return columnMetadata.scale === undefined
+            ? Number(storedNumber.toPrecision(6)) === databaseNumber
+            : storedNumber === Math.fround(databaseNumber)
     }
 
     /**
