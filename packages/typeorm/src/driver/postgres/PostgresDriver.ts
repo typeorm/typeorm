@@ -840,12 +840,23 @@ export class PostgresDriver implements Driver {
         } else if (columnMetadata.type === "simple-json") {
             return DateUtils.simpleJsonToString(value)
         } else if (columnMetadata.type === "cube") {
+            const formatCorner = (corner: number[]) => `(${corner.join(",")})`
+            // a cube is either a point ([1, 2]) or a pair of opposite corners ([[1, 2], [3, 4]])
+            const formatCube = (cube: number[] | number[][]) =>
+                Array.isArray(cube[0])
+                    ? (cube as number[][]).map(formatCorner).join(",")
+                    : formatCorner(cube as number[])
+
             if (columnMetadata.isArray) {
                 return `{${value
-                    .map((cube: number[]) => `"(${cube.join(",")})"`)
+                    .map((cube: number[] | number[][] | null | undefined) =>
+                        cube === null || cube === undefined
+                            ? "NULL"
+                            : `"${formatCube(cube)}"`,
+                    )
                     .join(",")}}`
             }
-            return `(${value.join(",")})`
+            return formatCube(value)
         } else if (columnMetadata.type === "ltree") {
             return value
                 .split(".")
@@ -930,12 +941,18 @@ export class PostgresDriver implements Driver {
         } else if (columnMetadata.type === "simple-json") {
             value = DateUtils.stringToSimpleJson(value)
         } else if (columnMetadata.type === "cube") {
-            const parseCube = (cube: string) =>
-                cube
+            const parseCorner = (corner: string) =>
+                corner
                     .replaceAll(/["()\s]+/g, "")
                     .split(",")
                     .filter(Boolean)
                     .map(Number)
+
+            // "(1, 2)" is a point, "(1, 2),(3, 4)" is a pair of opposite corners
+            const parseCube = (cube: string): number[] | number[][] => {
+                const corners = cube.split(/\)\s*,\s*\(/).map(parseCorner)
+                return corners.length > 1 ? corners : corners[0]
+            }
 
             if (columnMetadata.isArray) {
                 /**
@@ -945,6 +962,8 @@ export class PostgresDriver implements Driver {
                  * 2. (3)        <- cube of arity 1
                  * 3. ()         <- cube of arity 0
                  * 4. NULL
+                 *
+                 * A cube with two corners, `"(1, 2),(3, 4)"`, is always quoted.
                  */
                 const elements: string[] =
                     value.match(/"[^"]*"|\([^()]*\)|NULL/g) ?? []
