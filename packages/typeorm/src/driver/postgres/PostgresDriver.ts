@@ -930,31 +930,30 @@ export class PostgresDriver implements Driver {
         } else if (columnMetadata.type === "simple-json") {
             value = DateUtils.stringToSimpleJson(value)
         } else if (columnMetadata.type === "cube") {
-            value = value.replaceAll(/[()\s]+/g, "") // remove whitespace
+            const parseCube = (cube: string) =>
+                cube
+                    .replaceAll(/["()\s]+/g, "")
+                    .split(",")
+                    .filter(Boolean)
+                    .map(Number)
+
             if (columnMetadata.isArray) {
                 /**
-                 * Strips these groups from `{"1,2,3","",NULL}`:
-                 * 1. ["1,2,3", undefined]  <- cube of arity 3
-                 * 2. ["", undefined]         <- cube of arity 0
-                 * 3. [undefined, "NULL"]     <- NULL
+                 * Postgres only quotes the cubes that contain a comma. Matches
+                 * these elements in `{"(1, -2)",(3),(),NULL}`:
+                 * 1. "(1, -2)"  <- cube of arity 2 or more
+                 * 2. (3)        <- cube of arity 1
+                 * 3. ()         <- cube of arity 0
+                 * 4. NULL
                  */
-                const regexp = /(?:"((?:[\d\s.,])*)")|(?:(NULL))/g
-                const unparsedArrayString = value
+                const elements: string[] =
+                    value.match(/"[^"]*"|\([^()]*\)|NULL/g) ?? []
 
-                value = []
-                let cube: RegExpExecArray | null
-                // Iterate through all regexp matches for cubes/null in array
-                while ((cube = regexp.exec(unparsedArrayString)) !== null) {
-                    if (cube[1] !== undefined) {
-                        value.push(
-                            cube[1].split(",").filter(Boolean).map(Number),
-                        )
-                    } else {
-                        value.push(undefined)
-                    }
-                }
+                value = elements.map((element) =>
+                    element === "NULL" ? undefined : parseCube(element),
+                )
             } else {
-                value = value.split(",").filter(Boolean).map(Number)
+                value = parseCube(value)
             }
         } else if (
             columnMetadata.type === "enum" ||

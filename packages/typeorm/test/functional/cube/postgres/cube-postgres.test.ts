@@ -176,4 +176,41 @@ describe("cube-postgres", () => {
                 expect(foundPost.colors).to.deep.equal(colors)
             }),
         ))
+
+    it("should persist cube array with any number of coordinates and any values correctly", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const cubes = [
+                    [1, -2],
+                    [3, 4],
+                    [-5],
+                    [6],
+                    [1e-7, 1e30],
+                    [0.5, -0.25, 0],
+                ]
+                const postRepo = dataSource.getRepository(Post)
+                const post = new Post()
+                post.colors = cubes
+                const persistedPost = await postRepo.save(post)
+                const foundPost = await postRepo.findOneByOrFail({
+                    id: persistedPost.id,
+                })
+                expect(foundPost.colors).to.deep.equal(cubes)
+            }),
+        ))
+
+    it("should persist cube array with cubes of arity 0 correctly", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const cubes = [[], [1, 2], []]
+                const postRepo = dataSource.getRepository(Post)
+                const post = new Post()
+                post.colors = cubes
+                const persistedPost = await postRepo.save(post)
+                const foundPost = await postRepo.findOneByOrFail({
+                    id: persistedPost.id,
+                })
+                expect(foundPost.colors).to.deep.equal(cubes)
+            }),
+        ))
 })
