@@ -501,16 +501,60 @@ export class OrmUtils {
         if (leftChain.indexOf(x) > -1 || rightChain.indexOf(y) > -1)
             return false
 
-        let iterableX = x
-        let iterableY = y
+        // Maps and Sets must be compared by their entries, not as plain
+        // objects or arrays: Object.fromEntries stringifies Map keys, so
+        // 1 and "1" (or any two object keys) collide, and Array.from
+        // makes a Set comparison depend on insertion order.
+        if (x instanceof Map || y instanceof Map) {
+            if (!(x instanceof Map) || !(y instanceof Map)) return false
+            if (x.size !== y.size) return false
 
-        if (x instanceof Map) {
-            iterableX = Object.fromEntries(x)
-            iterableY = Object.fromEntries(y)
-        } else if (x instanceof Set) {
-            iterableX = Array.from(x)
-            iterableY = Array.from(y)
+            const unmatchedEntries = [...y.entries()]
+            for (const [key, value] of x.entries()) {
+                const matchIndex = unmatchedEntries.findIndex(
+                    ([otherKey, otherValue]: [any, any]) =>
+                        OrmUtils.compare2Objects(
+                            [...leftChain, x],
+                            [...rightChain, y],
+                            key,
+                            otherKey,
+                        ) &&
+                        OrmUtils.compare2Objects(
+                            [...leftChain, x],
+                            [...rightChain, y],
+                            value,
+                            otherValue,
+                        ),
+                )
+                if (matchIndex === -1) return false
+                unmatchedEntries.splice(matchIndex, 1)
+            }
+            return true
         }
+
+        if (x instanceof Set || y instanceof Set) {
+            if (!(x instanceof Set) || !(y instanceof Set)) return false
+            if (x.size !== y.size) return false
+
+            const unmatchedValues = [...y.values()]
+            for (const value of x.values()) {
+                const matchIndex = unmatchedValues.findIndex(
+                    (otherValue: any) =>
+                        OrmUtils.compare2Objects(
+                            [...leftChain, x],
+                            [...rightChain, y],
+                            value,
+                            otherValue,
+                        ),
+                )
+                if (matchIndex === -1) return false
+                unmatchedValues.splice(matchIndex, 1)
+            }
+            return true
+        }
+
+        const iterableX = x
+        const iterableY = y
 
         // Quick checking of one object being a subset of another.
         // todo: cache the structure of arguments[0] for performance
