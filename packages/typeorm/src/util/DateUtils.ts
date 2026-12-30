@@ -339,6 +339,8 @@ export class DateUtils {
      * @param enumValues
      */
     private static parseEnumValue(value: any, enumValues: any[]): string | any {
+        if (enumValues.includes(value)) return value
+
         const parsedValue = Number(value)
         return !isNaN(parsedValue) && enumValues.includes(parsedValue)
             ? parsedValue
