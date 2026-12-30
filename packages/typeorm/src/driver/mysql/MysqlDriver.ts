@@ -844,6 +844,14 @@ export class MysqlDriver implements Driver {
         }
 
         if (typeof defaultValue === "number") {
+            // without a scale, toFixed() rounds to an integer, which is only right for exact numeric types
+            if (
+                columnMetadata.scale === undefined &&
+                this.isFloatingPointType(columnMetadata)
+            ) {
+                return `'${defaultValue}'`
+            }
+
             return `'${defaultValue.toFixed(columnMetadata.scale)}'`
         }
 
@@ -1077,10 +1085,7 @@ export class MysqlDriver implements Driver {
                 tableColumn.generatedType !== columnMetadata.generatedType ||
                 tableColumn.comment !==
                     this.escapeComment(columnMetadata.comment) ||
-                !this.compareDefaultValues(
-                    this.normalizeDefault(columnMetadata),
-                    tableColumn.default,
-                ) ||
+                !this.isDefaultEqual(columnMetadata, tableColumn) ||
                 !!(
                     tableColumn.enum &&
                     columnMetadata.enum &&
@@ -1245,6 +1250,52 @@ export class MysqlDriver implements Driver {
             )
         }
         return connection
+    }
+
+    /**
+     * Checks if the column stores approximate numbers ("float" or "double").
+     *
+     * @param columnMetadata
+     */
+    private isFloatingPointType(columnMetadata: ColumnMetadata): boolean {
+        const type = this.normalizeType(columnMetadata)
+        return type === "float" || type === "double"
+    }
+
+    /**
+     * Checks if the default of the column metadata is the one the database has.
+     *
+     * @param columnMetadata
+     * @param tableColumn
+     */
+    private isDefaultEqual(
+        columnMetadata: ColumnMetadata,
+        tableColumn: TableColumn,
+    ): boolean {
+        const defaultValue = this.normalizeDefault(columnMetadata)
+
+        if (this.compareDefaultValues(defaultValue, tableColumn.default)) {
+            return true
+        }
+
+        if (
+            typeof columnMetadata.default !== "number" ||
+            !tableColumn.default ||
+            !this.isFloatingPointType(columnMetadata)
+        ) {
+            return false
+        }
+
+        // the database has its own notation for floating point numbers, e.g. "0.0000001" for 1e-7,
+        // and shows only 6 significant digits of a "float"
+        const metadataNumber = Number(defaultValue?.replaceAll("'", ""))
+        const databaseNumber = Number(tableColumn.default.replaceAll("'", ""))
+
+        return (
+            metadataNumber === databaseNumber ||
+            (tableColumn.type === "float" &&
+                metadataNumber.toPrecision(6) === databaseNumber.toPrecision(6))
+        )
     }
 
     /**
