@@ -51,6 +51,12 @@ export class JoinAttribute {
      */
     mapAsEntity?: Function | string
 
+    /**
+     * Discriminator values of a joined child entity and its descendants,
+     * as a list for an "IN" condition.
+     */
+    discriminatorValues?: string
+
     // -------------------------------------------------------------------------
     // Constructor
     // -------------------------------------------------------------------------

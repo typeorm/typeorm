@@ -2076,6 +2076,29 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
     // Protected Methods
     // -------------------------------------------------------------------------
 
+    /**
+     * Creates the list of discriminator values that a joined child entity and
+     * its descendants can have. Values with characters that have a meaning in a
+     * string literal or in a query with parameters are bound as parameters.
+     *
+     * @param metadata
+     */
+    protected createJoinDiscriminatorValues(metadata: EntityMetadata): string {
+        return [
+            metadata,
+            ...metadata.childEntityMetadatas.filter(
+                (childMetadata) => childMetadata.discriminatorColumn,
+            ),
+        ]
+            .map(({ discriminatorValue }) => {
+                const value = String(discriminatorValue)
+                return /['\\:?]/.test(value)
+                    ? this.createParameter(value)
+                    : `'${value}'`
+            })
+            .join(", ")
+    }
+
     protected join(
         direction: "INNER" | "LEFT",
         entityOrProperty:
@@ -2143,6 +2166,10 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                 metadata: joinAttributeMetadata,
                 subQuery: isSubQuery ? subQuery : undefined,
             })
+            if (joinAttributeMetadata.tableType === "entity-child") {
+                joinAttribute.discriminatorValues =
+                    this.createJoinDiscriminatorValues(joinAttributeMetadata)
+            }
             if (joinAttribute.relation?.junctionEntityMetadata) {
                 this.expressionMap.createAlias({
                     type: "join",
@@ -2445,24 +2472,13 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                             "entity-child" &&
                         relation.inverseEntityMetadata.discriminatorColumn
                     ) {
-                        const discriminatorValues = [
-                            relation.inverseEntityMetadata,
-                            ...relation.inverseEntityMetadata.childEntityMetadatas.filter(
-                                (childMetadata) =>
-                                    childMetadata.discriminatorColumn,
-                            ),
-                        ].map(
-                            (metadata) =>
-                                `'${String(metadata.discriminatorValue).replaceAll("'", "''")}'`,
-                        )
-
                         appendedCondition +=
                             " AND " +
                             destinationTableAlias +
                             "." +
                             relation.inverseEntityMetadata.discriminatorColumn
                                 .databaseName +
-                            ` IN (${discriminatorValues.join(", ")})`
+                            ` IN (${joinAttr.discriminatorValues})`
                     }
 
                     return (

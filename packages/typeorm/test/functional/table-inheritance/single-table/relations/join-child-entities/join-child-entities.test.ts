@@ -93,6 +93,26 @@ describe("table-inheritance > single-table > relations > join child entities", (
             }),
         ))
 
+    it("should join descendants in a query with parameters and pagination", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await prepareData(dataSource)
+
+                const [departments, count] = await dataSource.manager
+                    .createQueryBuilder(Department, "department")
+                    .leftJoinAndSelect("department.employees", "employee")
+                    .where("department.name = :name", { name: "Science" })
+                    .orderBy("employee.name")
+                    .take(1)
+                    .getManyAndCount()
+
+                expect(count).to.equal(1)
+                expect(
+                    departments[0].employees.map((employee) => employee.name),
+                ).to.deep.equal(["Alice", "Bob", "Carol"])
+            }),
+        ))
+
     it("should not detach descendants when a loaded entity is saved", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
