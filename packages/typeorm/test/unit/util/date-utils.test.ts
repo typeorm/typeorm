@@ -16,6 +16,11 @@ describe("DateUtils", () => {
             expect(DateUtils.stringToSimpleEnum("1", column)).to.equal(1)
         })
 
+        it("keeps numeric precedence when two members serialize identically", () => {
+            const column = { enum: [1, "1"] } as ColumnMetadata
+            expect(DateUtils.stringToSimpleEnum("1", column)).to.equal(1)
+        })
+
         it("round trips mixed array members without losing leading zeros", () => {
             const column = { enum: [1, "01"], isArray: true } as ColumnMetadata
             const stored = DateUtils.simpleEnumToString(["01", 1])
