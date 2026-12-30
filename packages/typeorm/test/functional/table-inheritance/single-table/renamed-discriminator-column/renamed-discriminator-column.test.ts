@@ -10,6 +10,9 @@ import { Channel } from "./entity/Channel"
 import { IndexedChannel } from "./entity/IndexedChannel"
 import { IndexedMailChannel } from "./entity/IndexedMailChannel"
 import { MailChannel } from "./entity/MailChannel"
+import { SnakeCaseChannel } from "./entity/SnakeCaseChannel"
+import { SnakeCaseMailChannel } from "./entity/SnakeCaseMailChannel"
+import { SnakeCaseNamingStrategy } from "./naming/SnakeCaseNamingStrategy"
 
 describe("table-inheritance > single-table > renamed-discriminator-column", () => {
     describe("without an index", () => {
@@ -59,5 +62,31 @@ describe("table-inheritance > single-table > renamed-discriminator-column", () =
                 expect(metadata.indices).to.have.length(1)
             })
         })
+    })
+
+    describe("with a naming strategy", () => {
+        let dataSources: DataSource[]
+        before(async () => {
+            dataSources = await createTestingConnections({
+                entities: [SnakeCaseChannel, SnakeCaseMailChannel],
+                namingStrategy: new SnakeCaseNamingStrategy(),
+            })
+        })
+        beforeEach(() => reloadTestingDatabases(dataSources))
+        after(() => closeTestingConnections(dataSources))
+
+        it("should match the column name made by the naming strategy", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const mail = new SnakeCaseMailChannel()
+                    mail.host = "localhost"
+                    await dataSource.manager.save(mail)
+
+                    const [channel] =
+                        await dataSource.manager.find(SnakeCaseChannel)
+                    expect(channel).to.be.instanceOf(SnakeCaseMailChannel)
+                    expect(channel.channelKind).to.equal("mail")
+                }),
+            ))
     })
 })
