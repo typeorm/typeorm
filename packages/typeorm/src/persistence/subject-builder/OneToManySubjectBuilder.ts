@@ -213,6 +213,14 @@ export class OneToManySubjectBuilder {
                                 value: null,
                             },
                         ]
+                    } else if (
+                        relation.inverseEntityMetadata.deleteDateColumn
+                    ) {
+                        // FK is not nullable — cannot set to null. Prefer
+                        // soft-deleting a soft-deletable orphan over
+                        // permanently deleting it, so entities that rely
+                        // on soft deletes do not silently lose rows.
+                        removedRelatedEntitySubject.canBeSoftRemoved = true
                     } else {
                         // FK is not nullable — cannot set to null, so delete
                         // the orphaned entity to keep DB consistent
