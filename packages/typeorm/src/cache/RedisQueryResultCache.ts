@@ -183,6 +183,13 @@ export class RedisQueryResultCache implements QueryResultCache {
     async clear(queryRunner?: QueryRunner): Promise<void> {
         if (this.isNodeRedisClient()) {
             await this.client.flushDb()
+        } else if (this.clientType === "ioredis/cluster") {
+            // FLUSHDB only clears the node it is sent to. The client knows all
+            // masters once it is ready, which PING waits for.
+            await this.client.ping()
+            await Promise.all(
+                this.client.nodes("master").map((node: any) => node.flushdb()),
+            )
         } else {
             await this.client.flushdb()
         }
@@ -198,7 +205,14 @@ export class RedisQueryResultCache implements QueryResultCache {
         identifiers: string[],
         queryRunner?: QueryRunner,
     ): Promise<void> {
-        await this.client.del(identifiers)
+        if (this.clientType === "ioredis/cluster") {
+            // A single DEL fails if the keys belong to different hash slots
+            await Promise.all(
+                identifiers.map((identifier) => this.client.del(identifier)),
+            )
+        } else {
+            await this.client.del(identifiers)
+        }
     }
 
     // -------------------------------------------------------------------------

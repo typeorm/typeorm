@@ -123,6 +123,30 @@ describe("RedisQueryResultCache", () => {
 
             expect(flushdb.calledOnce).to.be.true
         })
+
+        it("flushes every master of a cluster once the client is ready", async () => {
+            loadStub.returns({})
+            const cache = new RedisQueryResultCache(
+                mockDataSource as DataSource,
+                "ioredis/cluster",
+            )
+            const masters = [1, 2, 3].map(() => ({
+                flushdb: sandbox.stub().resolves(),
+            }))
+            const ping = sandbox.stub().resolves()
+            const nodes = sandbox.stub()
+            nodes.withArgs("master").returns(masters)
+            const flushdb = sandbox.stub().resolves()
+            ;(cache as any).client = { ping, nodes, flushdb }
+
+            await cache.clear()
+
+            expect(nodes.calledAfter(ping)).to.be.true
+            for (const master of masters) {
+                expect(master.flushdb.calledOnce).to.be.true
+            }
+            expect(flushdb.called).to.be.false
+        })
     })
 
     describe("remove", () => {
@@ -138,6 +162,20 @@ describe("RedisQueryResultCache", () => {
             await cache.remove(["a", "b"])
 
             expect(del.calledOnceWithExactly(["a", "b"])).to.be.true
+        })
+
+        it("deletes the identifiers one by one in a cluster", async () => {
+            loadStub.returns({})
+            const cache = new RedisQueryResultCache(
+                mockDataSource as DataSource,
+                "ioredis/cluster",
+            )
+            const del = sandbox.stub().resolves()
+            ;(cache as any).client = { del }
+
+            await cache.remove(["a", "b"])
+
+            expect(del.args).to.deep.equal([["a"], ["b"]])
         })
     })
 
