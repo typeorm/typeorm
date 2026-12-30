@@ -210,7 +210,7 @@ export class SubjectChangedColumnsComputer {
                 }
 
                 // if value is not changed - then do nothing
-                if (column.isArray) {
+                if (column.isArray || column.type === "cube") {
                     if (OrmUtils.deepCompare(normalizedValue, databaseValue))
                         return
                 } else if (
