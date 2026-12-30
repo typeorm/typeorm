@@ -213,4 +213,97 @@ describe("cube-postgres", () => {
                 expect(foundPost.colors).to.deep.equal(cubes)
             }),
         ))
+
+    it("should keep both corners of a cube when loading and re-saving", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const postRepo = dataSource.getRepository(Post)
+                const { id } = await postRepo.save(new Post())
+                await dataSource.query(
+                    `UPDATE "post" SET "mainColor" = '(1,2),(3,4)', "colors" = '{"(1,2),(3,4)","(5),(6)","(7,8)"}' WHERE "id" = $1`,
+                    [id],
+                )
+
+                const post = await postRepo.findOneByOrFail({ id })
+                expect(post.mainColor).to.deep.equal([
+                    [1, 2],
+                    [3, 4],
+                ])
+                expect(post.colors).to.deep.equal([
+                    [
+                        [1, 2],
+                        [3, 4],
+                    ],
+                    [[5], [6]],
+                    [7, 8],
+                ])
+
+                post.colors.push([9])
+                await postRepo.save(post)
+
+                const [raw] = await dataSource.query(
+                    `SELECT "mainColor"::text AS "mainColor", "colors"::text AS "colors" FROM "post" WHERE "id" = $1`,
+                    [id],
+                )
+                expect(raw).to.deep.equal({
+                    mainColor: "(1, 2),(3, 4)",
+                    colors: '{"(1, 2),(3, 4)","(5),(6)","(7, 8)",(9)}',
+                })
+            }),
+        ))
+
+    it("should re-save cube array with NULL elements", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const postRepo = dataSource.getRepository(Post)
+                const { id } = await postRepo.save({ colors: [[1, 2], null] })
+
+                const post = await postRepo.findOneByOrFail({ id })
+                expect(post.colors).to.deep.equal([[1, 2], undefined])
+
+                post.colors.push([3, 4])
+                await postRepo.save(post)
+
+                const foundPost = await postRepo.findOneByOrFail({ id })
+                expect(foundPost.colors).to.deep.equal([
+                    [1, 2],
+                    undefined,
+                    [3, 4],
+                ])
+            }),
+        ))
+
+    it("should not update unchanged cubes", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const postRepo = dataSource.getRepository(Post)
+                const { id } = await postRepo.save({
+                    mainColor: [
+                        [1, 2],
+                        [3, 4],
+                    ],
+                    colors: [[1, 2], null],
+                })
+                // xmin changes every time the row is updated
+                const getRowVersion = async () => {
+                    const [row] = await dataSource.query(
+                        `SELECT "xmin"::text AS "xmin" FROM "post" WHERE "id" = $1`,
+                        [id],
+                    )
+                    return row.xmin
+                }
+                const rowVersion = await getRowVersion()
+
+                const post = await postRepo.findOneByOrFail({ id })
+                await postRepo.save(post)
+                expect(await getRowVersion()).to.equal(rowVersion)
+
+                post.mainColor = [
+                    [1, 2],
+                    [3, 5],
+                ]
+                await postRepo.save(post)
+                expect(await getRowVersion()).to.not.equal(rowVersion)
+            }),
+        ))
 })
