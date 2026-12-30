@@ -1458,8 +1458,10 @@ export abstract class QueryBuilder<Entity extends ObjectLiteral> {
 
                     const hasAllJoinColumns =
                         joinColumns.length > 0 &&
-                        joinColumns.every((column) =>
-                            column.getEntityValue(entity[key], false),
+                        joinColumns.every(
+                            (column) =>
+                                column.getEntityValue(entity[key], false) !=
+                                null,
                         )
 
                     if (hasAllJoinColumns) {
@@ -1477,8 +1479,9 @@ export abstract class QueryBuilder<Entity extends ObjectLiteral> {
                     relation.inverseEntityMetadata.primaryColumns
                 const hasAllPrimaryKeys =
                     primaryColumns.length > 0 &&
-                    primaryColumns.every((column) =>
-                        column.getEntityValue(entity[key], false),
+                    primaryColumns.every(
+                        (column) =>
+                            column.getEntityValue(entity[key], false) != null,
                     )
 
                 if (hasAllPrimaryKeys) {

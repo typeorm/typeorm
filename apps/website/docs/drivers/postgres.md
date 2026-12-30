@@ -72,6 +72,23 @@ Additional options can be added to the `extra` object and will be passed directl
 
 Note: CockroachDB returns all numeric data types as `string`. However, if you omit the column type and define your property as `number` ORM will `parseInt` string into number.
 
+### Cube columns
+
+A `cube` value is either a point or a box defined by two opposite corners. Points are represented as `number[]`, boxes as `number[][]`:
+
+```typescript
+@Entity()
+export class Shape {
+    @PrimaryGeneratedColumn()
+    id: number
+
+    // [1, 2] is stored as (1,2)
+    // [[1, 2], [3, 4]] is stored as (1,2),(3,4)
+    @Column("cube")
+    bounds: number[] | number[][]
+}
+```
+
 ### Vector columns
 
 Vector columns can be used for similarity searches using PostgreSQL's vector operators:
