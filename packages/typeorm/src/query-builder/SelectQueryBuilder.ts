@@ -2445,15 +2445,24 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                             "entity-child" &&
                         relation.inverseEntityMetadata.discriminatorColumn
                     ) {
+                        const discriminatorValues = [
+                            relation.inverseEntityMetadata,
+                            ...relation.inverseEntityMetadata.childEntityMetadatas.filter(
+                                (childMetadata) =>
+                                    childMetadata.discriminatorColumn,
+                            ),
+                        ].map(
+                            (metadata) =>
+                                `'${String(metadata.discriminatorValue).replaceAll("'", "''")}'`,
+                        )
+
                         appendedCondition +=
                             " AND " +
                             destinationTableAlias +
                             "." +
                             relation.inverseEntityMetadata.discriminatorColumn
                                 .databaseName +
-                            "='" +
-                            relation.inverseEntityMetadata.discriminatorValue +
-                            "'"
+                            ` IN (${discriminatorValues.join(", ")})`
                     }
 
                     return (
