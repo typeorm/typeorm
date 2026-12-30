@@ -202,16 +202,6 @@ describe("cube-postgres", () => {
     it("should persist cube array with cubes of arity 0 correctly", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
-                // Zero-length cubes are not legal on all Postgres versions
-                if (
-                    !DriverUtils.isReleaseVersionOrGreater(
-                        dataSource.driver,
-                        "10.6",
-                    )
-                ) {
-                    return
-                }
-
                 const cubes = [[], [1, 2], []]
                 const postRepo = dataSource.getRepository(Post)
                 const post = new Post()
