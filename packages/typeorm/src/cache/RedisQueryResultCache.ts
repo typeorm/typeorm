@@ -184,9 +184,15 @@ export class RedisQueryResultCache implements QueryResultCache {
         if (this.isNodeRedisClient()) {
             await this.client.flushDb()
         } else if (this.clientType === "ioredis/cluster") {
-            // FLUSHDB only clears the node it is sent to. The client knows all
-            // masters once it is ready, which PING waits for.
-            await this.client.ping()
+            // FLUSHDB only clears the node it is sent to. CLUSTER INFO waits
+            // until the client is ready. The refresh adds masters back whose
+            // connection was closed.
+            await this.client.cluster("INFO")
+            await new Promise<void>((resolve, reject) => {
+                this.client.refreshSlotsCache((error?: Error | null) =>
+                    error ? reject(error) : resolve(),
+                )
+            })
             await Promise.all(
                 this.client.nodes("master").map((node: any) => node.flushdb()),
             )

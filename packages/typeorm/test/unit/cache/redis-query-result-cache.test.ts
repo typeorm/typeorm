@@ -124,7 +124,7 @@ describe("RedisQueryResultCache", () => {
             expect(flushdb.calledOnce).to.be.true
         })
 
-        it("flushes every master of a cluster once the client is ready", async () => {
+        it("flushes every master of a cluster after refreshing the nodes", async () => {
             loadStub.returns({})
             const cache = new RedisQueryResultCache(
                 mockDataSource as DataSource,
@@ -133,18 +133,46 @@ describe("RedisQueryResultCache", () => {
             const masters = [1, 2, 3].map(() => ({
                 flushdb: sandbox.stub().resolves(),
             }))
-            const ping = sandbox.stub().resolves()
-            const nodes = sandbox.stub()
-            nodes.withArgs("master").returns(masters)
-            const flushdb = sandbox.stub().resolves()
-            ;(cache as any).client = { ping, nodes, flushdb }
+            let knownMasters = masters.slice(0, 1)
+            let ready = false
+            const client = {
+                cluster: sandbox.stub().callsFake(async () => {
+                    await Promise.resolve()
+                    ready = true
+                }),
+                refreshSlotsCache: (callback: (error?: Error) => void) => {
+                    if (!ready) return callback(new Error("not ready"))
+                    setImmediate(() => {
+                        knownMasters = masters
+                        callback()
+                    })
+                },
+                nodes: () => knownMasters,
+            }
+            ;(cache as any).client = client
 
             await cache.clear()
 
-            expect(nodes.calledAfter(ping)).to.be.true
             for (const master of masters) {
                 expect(master.flushdb.calledOnce).to.be.true
             }
+        })
+
+        it("rejects if the nodes of a cluster cannot be refreshed", async () => {
+            loadStub.returns({})
+            const cache = new RedisQueryResultCache(
+                mockDataSource as DataSource,
+                "ioredis/cluster",
+            )
+            const flushdb = sandbox.stub().resolves()
+            ;(cache as any).client = {
+                cluster: sandbox.stub().resolves(),
+                refreshSlotsCache: (callback: (error?: Error) => void) =>
+                    callback(new Error("refresh failed")),
+                nodes: () => [{ flushdb }],
+            }
+
+            await expect(cache.clear()).to.be.rejectedWith("refresh failed")
             expect(flushdb.called).to.be.false
         })
     })
