@@ -196,7 +196,8 @@ export class Photo {
 ```
 
 ```typescript
-import { Entity, ObjectId, ObjectIdColumn, Column } from "typeorm"
+import { ObjectId } from "mongodb"
+import { Entity, ObjectIdColumn, Column } from "typeorm"
 
 @Entity()
 export class User {
