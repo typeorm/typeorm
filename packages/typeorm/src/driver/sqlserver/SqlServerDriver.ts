@@ -696,11 +696,10 @@ export class SqlServerDriver implements Driver {
             return "binary"
         } else if (column.type === "uuid") {
             return "uniqueidentifier"
-        } else if (
-            column.type === "simple-array" ||
-            column.type === "simple-json"
-        ) {
+        } else if (column.type === "simple-array") {
             return "ntext"
+        } else if (column.type === "simple-json") {
+            return "nvarchar(MAX)"
         } else if (column.type === "simple-enum") {
             return "nvarchar"
         } else if (column.type === "dec") {
