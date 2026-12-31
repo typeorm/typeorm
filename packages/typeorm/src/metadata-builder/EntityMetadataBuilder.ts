@@ -588,8 +588,23 @@ export class EntityMetadataBuilder {
         if (entityInheritance?.column) {
             const discriminatorColumnName =
                 entityInheritance.column?.name ?? "type"
+            const { namingStrategy } = this.dataSource
+            const discriminatorDatabaseName = namingStrategy.columnName(
+                discriminatorColumnName,
+                entityInheritance.column?.name,
+                [],
+            )
             let discriminatorColumn = entityMetadata.ownColumns.find(
                 (column) => column.propertyName === discriminatorColumnName,
+            )
+            // the user may map the discriminator column to a property with another name
+            discriminatorColumn ??= entityMetadata.ownColumns.find(
+                (column) =>
+                    namingStrategy.columnName(
+                        column.propertyName,
+                        column.givenDatabaseName,
+                        [],
+                    ) === discriminatorDatabaseName,
             )
             if (!discriminatorColumn) {
                 discriminatorColumn = new ColumnMetadata({
@@ -1137,7 +1152,7 @@ export class EntityMetadataBuilder {
                 Array.isArray(givenColumnNames) &&
                 givenColumnNames.length === 1 &&
                 givenColumnNames[0] ===
-                    entityMetadata.discriminatorColumn?.databaseName,
+                    entityMetadata.discriminatorColumn?.propertyName,
         )
 
         // If the discriminator column is already indexed, there is no need to
