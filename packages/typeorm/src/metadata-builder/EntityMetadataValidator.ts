@@ -187,7 +187,8 @@ export class EntityMetadataValidator {
 
         // Virtual generated columns require PostgreSQL 18.
         if (
-            driver.options.type === "postgres" &&
+            (driver.options.type === "postgres" ||
+                driver.options.type === "aurora-postgres") &&
             !DriverUtils.isReleaseVersionOrGreater(driver, "18.0")
         ) {
             const virtualColumn = entityMetadata.columns.find(

@@ -8,6 +8,7 @@ import {
     setupTestingConnections,
 } from "../../../../utils/test-utils"
 import { Post } from "./entity/Post"
+import type { PostgresQueryRunner } from "../../../../../src/driver/postgres/PostgresQueryRunner"
 
 describe("database schema > generated columns > postgres virtual", () => {
     const dataSources: DataSource[] = []
@@ -57,6 +58,76 @@ describe("database schema > generated columns > postgres virtual", () => {
             expect(
                 (await dataSource.driver.createSchemaBuilder().log()).upQueries,
             ).to.be.empty
+        }
+    })
+
+    it("changes expressions in place and keeps the query runner cache current", async () => {
+        for (const dataSource of dataSources) {
+            await dataSource.getRepository(Post).save({ value: 3 })
+            await using runner = dataSource.createQueryRunner()
+            const table = (await runner.getTable("post"))!
+            const original = table.findColumnByName("doubled")!
+            const changed = original.clone()
+            changed.asExpression = '"value" * 3'
+            const [{ attnum }] = await runner.query(
+                `SELECT attnum FROM pg_attribute WHERE attrelid = 'post'::regclass AND attname = 'doubled'`,
+            )
+            await runner.changeColumn("post", "doubled", changed)
+            expect(
+                (
+                    runner as PostgresQueryRunner
+                ).loadedTables[0].findColumnByName("doubled")!.asExpression,
+            ).to.equal(changed.asExpression)
+            const next = changed.clone()
+            next.asExpression = '"value" * 4'
+            await runner.changeColumn("post", "doubled", next)
+            expect(
+                (await runner.query(`SELECT doubled FROM post`))[0].doubled,
+            ).to.equal(12)
+            expect(
+                (
+                    await runner.query(
+                        `SELECT attnum FROM pg_attribute WHERE attrelid = 'post'::regclass AND attname = 'doubled'`,
+                    )
+                )[0].attnum,
+            ).to.equal(attnum)
+            await runner.executeMemoryDownSql()
+            expect(
+                (await runner.getTable("post"))!.findColumnByName("doubled")!
+                    .asExpression,
+            ).to.equal(original.asExpression)
+            expect(
+                (await runner.query(`SELECT doubled FROM post`))[0].doubled,
+            ).to.equal(6)
+        }
+    })
+
+    it("rejects conversion with a dependent view before modifying the table", async () => {
+        for (const dataSource of dataSources) {
+            await using runner = dataSource.createQueryRunner()
+            let table = (await runner.getTable("post"))!
+            const stored = table.findColumnByName("doubled")!.clone()
+            stored.generatedType = "STORED"
+            await runner.changeColumn(table, "doubled", stored)
+            await runner.query(
+                `CREATE VIEW generated_view AS SELECT doubled FROM post`,
+            )
+            try {
+                table = (await runner.getTable("post"))!
+                const virtual = stored.clone()
+                virtual.generatedType = "VIRTUAL"
+                await expect(
+                    runner.changeColumn(table, "doubled", virtual),
+                ).to.be.rejectedWith("because a view depends on it")
+                expect(
+                    (await runner.getTable("post"))!.findColumnByName(
+                        "doubled",
+                    )!.generatedType,
+                ).to.equal("STORED")
+                await runner.query(`SELECT doubled FROM generated_view`)
+            } finally {
+                await runner.query(`DROP VIEW generated_view`)
+            }
         }
     })
 

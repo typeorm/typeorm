@@ -101,7 +101,10 @@ export class AuroraPostgresDriver extends PostgresWrapper {
      * Based on pooling options, it can either create connection immediately,
      * either create a pool and create connection when needed.
      */
-    async connect(): Promise<void> {}
+    async connect(): Promise<void> {
+        await using queryRunner = this.createQueryRunner("master")
+        this.version ??= await queryRunner.getVersion()
+    }
 
     /**
      * Closes connection with database.

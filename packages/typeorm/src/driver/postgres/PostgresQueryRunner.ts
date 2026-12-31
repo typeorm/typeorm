@@ -1347,12 +1347,36 @@ export class PostgresQueryRunner
             )
 
         if (
+            oldColumn.generatedType &&
+            oldColumn.generatedType !== newColumn.generatedType
+        ) {
+            const dependentViews = await this.query(
+                `SELECT 1 FROM "pg_catalog"."pg_depend" "dep" ` +
+                    `INNER JOIN "pg_catalog"."pg_rewrite" "rewrite" ON "rewrite"."oid" = "dep"."objid" ` +
+                    `WHERE "dep"."classid" = 'pg_catalog.pg_rewrite'::regclass ` +
+                    `AND "dep"."refclassid" = 'pg_catalog.pg_class'::regclass ` +
+                    `AND "dep"."refobjid" = $1::regclass ` +
+                    `AND "dep"."refobjsubid" = (SELECT "attnum" FROM "pg_catalog"."pg_attribute" WHERE "attrelid" = $1::regclass AND "attname" = $2) LIMIT 1`,
+                [this.escapePath(table), oldColumn.name],
+            )
+            if (dependentViews.length) {
+                throw new TypeORMError(
+                    `Cannot change generated column "${oldColumn.name}" because a view depends on it. Drop the dependent view before changing the column.`,
+                )
+            }
+        }
+
+        if (
             oldColumn.type !== newColumn.type ||
             oldColumn.length !== newColumn.length ||
             newColumn.isArray !== oldColumn.isArray ||
             (newColumn.generatedType &&
                 (oldColumn.generatedType !== newColumn.generatedType ||
-                    oldColumn.asExpression !== newColumn.asExpression))
+                    (oldColumn.asExpression !== newColumn.asExpression &&
+                        !DriverUtils.isReleaseVersionOrGreater(
+                            this.driver,
+                            "17.0",
+                        ))))
         ) {
             // To avoid data conversion, we just recreate column
             await this.dropColumn(table, oldColumn)
@@ -2409,6 +2433,46 @@ export class PostgresQueryRunner
                         }" TYPE ${newColumn.type} COLLATE ${oldCollation}`,
                     ),
                 )
+            }
+
+            if (
+                newColumn.generatedType &&
+                newColumn.generatedType === oldColumn.generatedType &&
+                newColumn.asExpression !== oldColumn.asExpression
+            ) {
+                upQueries.push(
+                    new Query(
+                        `ALTER TABLE ${this.escapePath(table)} ALTER COLUMN "${newColumn.name}" SET EXPRESSION AS (${newColumn.asExpression})`,
+                    ),
+                )
+                downQueries.push(
+                    new Query(
+                        `ALTER TABLE ${this.escapePath(table)} ALTER COLUMN "${newColumn.name}" SET EXPRESSION AS (${oldColumn.asExpression})`,
+                    ),
+                )
+                const parsedTableName = this.driver.parseTableName(table)
+                parsedTableName.schema ??= await this.getCurrentSchema()
+                const metadata = {
+                    database: this.driver.database,
+                    schema: parsedTableName.schema,
+                    table: parsedTableName.tableName,
+                    type: MetadataTableType.GENERATED_COLUMN,
+                    name: newColumn.name,
+                }
+                upQueries.push(
+                    this.updateTypeormMetadataSql({
+                        ...metadata,
+                        valueToSet: { value: newColumn.asExpression },
+                    }),
+                )
+                downQueries.push(
+                    this.updateTypeormMetadataSql({
+                        ...metadata,
+                        valueToSet: { value: oldColumn.asExpression },
+                    }),
+                )
+                clonedTable.findColumnByName(newColumn.name)!.asExpression =
+                    newColumn.asExpression
             }
 
             if (newColumn.generatedType !== oldColumn.generatedType) {
