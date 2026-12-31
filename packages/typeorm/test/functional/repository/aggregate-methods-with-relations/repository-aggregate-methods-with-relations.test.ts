@@ -7,6 +7,7 @@ import {
 import type { DataSource } from "../../../../src"
 import { Post } from "./entity/Post"
 import { Author } from "./entity/Author"
+import { Invoice } from "./entity/Invoice"
 import { expect } from "chai"
 
 describe("repository > aggregate methods with relations", () => {
@@ -273,6 +274,60 @@ describe("repository > aggregate methods with relations", () => {
                         order: { id: "DESC" },
                     })
                     expect(maxId).to.equal(author1Posts[0].id)
+                }),
+            ))
+    })
+
+    // https://github.com/typeorm/typeorm/issues/13243
+    describe("aggregate methods with an eager one-to-many relation", () => {
+        beforeEach(() =>
+            Promise.all(
+                dataSources.map((dataSource) =>
+                    dataSource.getRepository(Invoice).save([
+                        {
+                            total: 10,
+                            lines: [
+                                { product: "Pen" },
+                                { product: "Paper" },
+                                { product: "Ink" },
+                            ],
+                        },
+                        { total: 100, lines: [{ product: "Desk" }] },
+                    ]),
+                ),
+            ),
+        )
+
+        it("should add each entity once to the sum", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const sum = await dataSource
+                        .getRepository(Invoice)
+                        .sum("total")
+
+                    expect(sum).to.equal(110)
+                }),
+            ))
+
+        it("should count each entity once in the average", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const average = await dataSource
+                        .getRepository(Invoice)
+                        .average("total")
+
+                    expect(average).to.equal(55)
+                }),
+            ))
+
+        it("should still filter by the eager relation", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const sum = await dataSource
+                        .getRepository(Invoice)
+                        .sum("total", { lines: { product: "Pen" } })
+
+                    expect(sum).to.equal(10)
                 }),
             ))
     })
