@@ -2,6 +2,8 @@
 
 ## Installation
 
+- for **Node.js built-in SQLite** (`node-sqlite`), no additional package is required. Use Node.js 22.16+ on the 22.x line or a supported Node.js 24+ release.
+
 - for **Better SQLite**:
 
 ```shell
@@ -19,6 +21,24 @@ npm install sql.js
 ## Data Source Options
 
 See [Data Source Options](../data-source/2-data-source-options.md) for the common data source options.
+
+### `node-sqlite` data source options
+
+```typescript
+const dataSource = new DataSource({
+    type: "node-sqlite",
+    database: "mydb.sqlite",
+})
+```
+
+This driver uses `DatabaseSync` from `node:sqlite`. Queries run synchronously and block the event loop until they finish.
+
+- `database` - Database file path or `":memory:"` for an in-memory database.
+- `enableWAL` - Enables write-ahead logging (default `false`).
+- `prepareDatabase` - Callback receiving the native `DatabaseSync` instance before TypeORM uses it. You can register functions or set pragmas here.
+- `readonly` - Opens an existing database in read-only mode (default `false`).
+- `statementCacheSize` - Number of prepared statements to cache (default `100`). Set to `0` to disable caching.
+- `timeout` - Time in milliseconds to wait for a database lock (default `5000`).
 
 ### `better-sqlite3` data source options
 

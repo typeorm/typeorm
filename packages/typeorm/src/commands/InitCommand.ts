@@ -29,6 +29,7 @@ export class InitCommand implements yargs.CommandModule {
                     "mysql",
                     "mariadb",
                     "better-sqlite3",
+                    "node-sqlite",
                     "mssql",
                     "oracle",
                     "mongodb",
@@ -189,8 +190,9 @@ export class InitCommand implements yargs.CommandModule {
                 break
 
             case "better-sqlite3":
+            case "node-sqlite":
                 dbSettings = [
-                    'type: "better-sqlite3"',
+                    `type: "${database}"`,
                     'database: "database.sqlite"',
                 ]
                 break
@@ -627,6 +629,7 @@ AppDataSource.initialize().then(async () => {
 
 `
             case "better-sqlite3":
+            case "node-sqlite":
                 throw new TypeORMError(`SQLite does not require docker`)
 
             case "oracle":

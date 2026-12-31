@@ -34,8 +34,11 @@ describe("query runner > drop column", () => {
                     nameColumn!.should.be.exist
                     versionColumn!.should.be.exist
 
-                    // better-sqlite3 seems not able to create a check constraint on a non-existing column
-                    if (dataSource.options.type === "better-sqlite3") {
+                    // SQLite cannot recreate the table with a check on a removed column.
+                    if (
+                        dataSource.options.type === "better-sqlite3" ||
+                        dataSource.options.type === "node-sqlite"
+                    ) {
                         await queryRunner.dropCheckConstraints(
                             table!,
                             table!.checks,
@@ -97,8 +100,11 @@ describe("query runner > drop column", () => {
                     nameColumn!.should.be.exist
                     versionColumn!.should.be.exist
 
-                    // better-sqlite3 seems not able to create a check constraint on a non-existing column
-                    if (dataSource.options.type === "better-sqlite3") {
+                    // SQLite cannot recreate the table with a check on a removed column.
+                    if (
+                        dataSource.options.type === "better-sqlite3" ||
+                        dataSource.options.type === "node-sqlite"
+                    ) {
                         await queryRunner.dropCheckConstraints(
                             table!,
                             table!.checks,

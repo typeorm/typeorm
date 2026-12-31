@@ -31,6 +31,12 @@
   },
   {
     "skip": false,
+    "type": "node-sqlite",
+    "database": "temp/node-sqlite.db",
+    "logging": false
+  },
+  {
+    "skip": false,
     "type": "cockroachdb",
     "host": "localhost",
     "port": 26257,

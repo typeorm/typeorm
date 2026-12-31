@@ -14,6 +14,7 @@ export type DatabaseType =
     | "mssql"
     | "mysql"
     | "nativescript"
+    | "node-sqlite"
     | "oracle"
     | "postgres"
     | "react-native"

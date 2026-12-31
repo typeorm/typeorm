@@ -11,6 +11,7 @@ import { ExpoDriver } from "./expo/ExpoDriver"
 import { MongoDriver } from "./mongodb/MongoDriver"
 import { MysqlDriver } from "./mysql/MysqlDriver"
 import { NativescriptDriver } from "./nativescript/NativescriptDriver"
+import { NodeSqliteDriver } from "./node-sqlite/NodeSqliteDriver"
 import { OracleDriver } from "./oracle/OracleDriver"
 import { PostgresDriver } from "./postgres/PostgresDriver"
 import { ReactNativeDriver } from "./react-native/ReactNativeDriver"
@@ -56,6 +57,8 @@ export class DriverFactory {
                 return new MysqlDriver(dataSource)
             case "nativescript":
                 return new NativescriptDriver(dataSource)
+            case "node-sqlite":
+                return new NodeSqliteDriver(dataSource)
             case "oracle":
                 return new OracleDriver(dataSource)
             case "postgres":
@@ -82,6 +85,7 @@ export class DriverFactory {
                     "mssql",
                     "mysql",
                     "nativescript",
+                    "node-sqlite",
                     "oracle",
                     "postgres",
                     "react-native",

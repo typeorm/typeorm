@@ -82,7 +82,7 @@ describe("multi-database > basic-functionality", () => {
         before(async () => {
             dataSources = await createTestingConnections({
                 entities: [Answer, Category, Post, User],
-                enabledDrivers: ["better-sqlite3"],
+                enabledDrivers: ["better-sqlite3", "node-sqlite"],
             })
         })
         beforeEach(() => reloadTestingDatabases(dataSources))
