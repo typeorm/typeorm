@@ -38,7 +38,6 @@ describe("transaction > isolation level > mysql", () => {
                 // and SELECT @@transaction_isolation returns the session default, not the active transaction's level.
                 // See: https://bugs.mysql.com/bug.php?id=53341
                 enabledDrivers: ["mysql"],
-                driverSpecific: { poolSize: 2 },
             })
         })
         beforeEach(() => reloadTestingDatabases(dataSources))
