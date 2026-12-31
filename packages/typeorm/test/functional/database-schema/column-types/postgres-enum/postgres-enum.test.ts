@@ -445,4 +445,17 @@ describe("database schema > column types > postgres-enum", () => {
                 await queryRunner.release()
             }),
         ))
+
+    it("should not generate queries when explicit enumName matches default name", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await dataSource.driver.createSchemaBuilder().build()
+
+                const sqlInMemory = await dataSource.driver
+                    .createSchemaBuilder()
+                    .log()
+                expect(sqlInMemory.upQueries).to.have.length(0)
+                expect(sqlInMemory.downQueries).to.have.length(0)
+            }),
+        ))
 })
