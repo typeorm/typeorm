@@ -92,6 +92,15 @@ export class OneToManySubjectBuilder {
         // we treat relations set to null as removed, so we don't skip it
         relatedEntities ??= [] as ObjectLiteral[]
 
+        // related entities can be just their ids, for example if they were loaded using "loadRelationIds"
+        relatedEntities = relatedEntities.map((relatedEntity) =>
+            relatedEntity === null || relatedEntity === undefined
+                ? relatedEntity
+                : relation.inverseEntityMetadata.ensureEntityIdMap(
+                      relatedEntity,
+                  ),
+        )
+
         // extract only relation ids from the related entities, since we only need them for comparison
         // by example: extract from categories only relation ids (category id, or let's say category title, depend on join column options)
         const relatedPersistedEntityRelationIds: ObjectLiteral[] = []
