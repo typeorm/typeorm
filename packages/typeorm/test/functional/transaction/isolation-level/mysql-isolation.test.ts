@@ -19,7 +19,10 @@ const getCurrentTransactionLevelAndAssert = async (
     entityManager: EntityManager,
     expectedIsolationLevel: string,
 ) => {
-    const query = `SELECT isolation_level FROM performance_schema.events_transactions_current WHERE state = 'ACTIVE'`
+    const query = `SELECT isolation_level FROM performance_schema.events_transactions_current
+        WHERE state = 'ACTIVE' AND THREAD_ID = (
+            SELECT THREAD_ID FROM performance_schema.threads WHERE PROCESSLIST_ID = CONNECTION_ID()
+        )`
     const actualIsolationLevel = (await entityManager.query(query))[0]
         .isolation_level
     expect(actualIsolationLevel).to.equal(expectedIsolationLevel)
@@ -35,6 +38,7 @@ describe("transaction > isolation level > mysql", () => {
                 // and SELECT @@transaction_isolation returns the session default, not the active transaction's level.
                 // See: https://bugs.mysql.com/bug.php?id=53341
                 enabledDrivers: ["mysql"],
+                driverSpecific: { poolSize: 2 },
             })
         })
         beforeEach(() => reloadTestingDatabases(dataSources))
@@ -94,6 +98,29 @@ describe("transaction > isolation level > mysql", () => {
                     ),
                 )
             }
+
+            it("checks the isolation level of its own connection", () =>
+                Promise.all(
+                    dataSources.map((dataSource) =>
+                        dataSource.manager.transaction(
+                            "READ COMMITTED",
+                            (readCommittedManager) =>
+                                dataSource.manager.transaction(
+                                    "REPEATABLE READ",
+                                    async (repeatableReadManager) => {
+                                        await getCurrentTransactionLevelAndAssert(
+                                            readCommittedManager,
+                                            "READ COMMITTED",
+                                        )
+                                        await getCurrentTransactionLevelAndAssert(
+                                            repeatableReadManager,
+                                            "REPEATABLE READ",
+                                        )
+                                    },
+                                ),
+                        ),
+                    ),
+                ))
         })
 
         describe("unsupported", () => {
