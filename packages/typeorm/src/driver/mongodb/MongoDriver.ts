@@ -571,16 +571,23 @@ export class MongoDriver implements Driver {
         const portUrlPart =
             schemaUrlPart === "mongodb+srv" ? "" : `:${options.port ?? "27017"}`
 
+        // IPv6 literals must be bracketed in a URL, e.g. [::1]:27017;
+        // the parsed host has the brackets stripped, so restore them.
+        const rawHost = options.host ?? "127.0.0.1"
+        const hostUrlPart =
+            rawHost.includes(":") && !rawHost.startsWith("[")
+                ? `[${rawHost}]`
+                : rawHost
+
         let connectionString: string
         if (options.replicaSet) {
             connectionString = `${schemaUrlPart}://${credentialsUrlPart}${
-                options.hostReplicaSet ??
-                `${options.host ?? "127.0.0.1"}${portUrlPart}`
+                options.hostReplicaSet ?? `${hostUrlPart}${portUrlPart}`
             }/${options.database ?? ""}`
         } else {
-            connectionString = `${schemaUrlPart}://${credentialsUrlPart}${
-                options.host ?? "127.0.0.1"
-            }${portUrlPart}/${options.database ?? ""}`
+            connectionString = `${schemaUrlPart}://${credentialsUrlPart}${hostUrlPart}${portUrlPart}/${
+                options.database ?? ""
+            }`
         }
 
         return connectionString
