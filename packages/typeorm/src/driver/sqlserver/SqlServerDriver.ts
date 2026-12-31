@@ -699,7 +699,7 @@ export class SqlServerDriver implements Driver {
         } else if (column.type === "simple-array") {
             return "ntext"
         } else if (column.type === "simple-json") {
-            return "nvarchar(MAX)"
+            return "nvarchar"
         } else if (column.type === "simple-enum") {
             return "nvarchar"
         } else if (column.type === "dec") {
@@ -766,6 +766,8 @@ export class SqlServerDriver implements Driver {
      */
     getColumnLength(column: ColumnMetadata | TableColumn): string {
         if (column.length) return column.length.toString()
+
+        if (column.type === "simple-json") return "MAX"
 
         if (
             column.type === "varchar" ||
