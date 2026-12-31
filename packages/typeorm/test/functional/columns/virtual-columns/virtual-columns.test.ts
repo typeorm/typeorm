@@ -6,7 +6,7 @@ import type {
     FindManyOptions,
     FindOneOptions,
 } from "../../../../src"
-import { MoreThan } from "../../../../src"
+import { In, MoreThan } from "../../../../src"
 import { DriverUtils } from "../../../../src/driver/DriverUtils"
 import {
     closeTestingConnections,
@@ -346,4 +346,77 @@ describe("column > virtual columns", () => {
                 })
             }),
         ))
+
+    // GitHub issue #10135, #11444
+    describe("order by", () => {
+        const names = ["Order A", "Order B", "Order C"]
+        const expected = ["Order B", "Order C", "Order A"]
+
+        const saveCompanies = (dataSource: DataSource) =>
+            dataSource.getRepository(Company).save(
+                [1, 3, 2].map((employeesCount, i) => ({
+                    name: names[i],
+                    employees: Array.from(
+                        { length: employeesCount },
+                        (_, j) => ({
+                            name: `${names[i]} ${j}`,
+                            timesheets: [{ activities: [{ hours: 1 }] }],
+                        }),
+                    ),
+                })),
+            )
+
+        before(() => Promise.all(dataSources.map(saveCompanies)))
+
+        it("should order by a virtual column in find options", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const companies = await dataSource
+                        .getRepository(Company)
+                        .find({
+                            where: { name: In(names) },
+                            order: { totalEmployeesCount: "DESC" },
+                        })
+                    expect(companies.map(({ name }) => name)).to.deep.equal(
+                        expected,
+                    )
+                }),
+            ))
+
+        it("should order by a virtual column that is not selected", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const companies = await dataSource
+                        .getRepository(Company)
+                        .find({
+                            where: { name: In(names) },
+                            order: { totalReportedHours: "DESC" },
+                        })
+                    expect(companies.map(({ name }) => name)).to.deep.equal(
+                        expected,
+                    )
+                    expect(companies[0]).not.to.haveOwnProperty(
+                        "totalReportedHours",
+                    )
+                }),
+            ))
+
+        it("should order by a virtual column with joins and pagination", () =>
+            Promise.all(
+                dataSources.map(async (dataSource) => {
+                    const [companies, count] = await dataSource
+                        .createQueryBuilder(Company, "company")
+                        .innerJoinAndSelect("company.employees", "employee")
+                        .where("company.name IN (:...names)", { names })
+                        .orderBy("company.totalEmployeesCount", "DESC")
+                        .take(2)
+                        .getManyAndCount()
+                    expect(count).to.equal(3)
+                    expect(companies.map(({ name }) => name)).to.deep.equal(
+                        expected.slice(0, 2),
+                    )
+                    expect(companies[0].employees).to.have.lengthOf(3)
+                }),
+            ))
+    })
 })
