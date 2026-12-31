@@ -5,6 +5,7 @@ import { TypeORMError } from "../../error"
 import type { ColumnMetadata } from "../../metadata/ColumnMetadata"
 import type { EntityMetadata } from "../../metadata/EntityMetadata"
 import type { QueryRunner } from "../../query-runner/QueryRunner"
+import { QueryLock } from "../../query-runner/QueryLock"
 import { RdbmsSchemaBuilder } from "../../schema-builder/RdbmsSchemaBuilder"
 import type { Table } from "../../schema-builder/table/Table"
 import type { TableColumn } from "../../schema-builder/table/TableColumn"
@@ -83,6 +84,12 @@ export abstract class AbstractSqliteDriver implements Driver {
      * Real database connection with sqlite database.
      */
     databaseConnection: any
+
+    /**
+     * Serializes independent transactions because sqlite works on a single
+     * database connection shared by all query runners.
+     */
+    private readonly transactionLock = new QueryLock()
 
     // -------------------------------------------------------------------------
     // Public Implemented Properties
@@ -299,6 +306,15 @@ export abstract class AbstractSqliteDriver implements Driver {
      */
     async connect(): Promise<void> {
         this.databaseConnection = await this.createDatabaseConnection()
+    }
+
+    /**
+     * Acquires a lock for an independent (root) transaction. Sqlite works on a
+     * single connection, so independent transactions have to wait for each
+     * other instead of being treated as nested transactions.
+     */
+    acquireTransactionLock(): Promise<() => void> {
+        return this.transactionLock.acquire()
     }
 
     /**

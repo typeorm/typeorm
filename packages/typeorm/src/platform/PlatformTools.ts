@@ -85,6 +85,9 @@ export class PlatformTools {
                 // sql.js
                 case "sql.js":
                     return require("sql.js")
+                // Node.js async context (transaction scope tracking)
+                case "async_hooks":
+                    return require("async_hooks")
                 // redis
                 case "redis":
                     return require("redis")

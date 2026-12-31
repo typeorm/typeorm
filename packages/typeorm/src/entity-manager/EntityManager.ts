@@ -32,6 +32,12 @@ import type { ObjectLiteral } from "../common/ObjectLiteral"
 import type { PickKeysByType } from "../common/PickKeysByType"
 import { buildSqlTag } from "../util/SqlTagUtils"
 import { OrmUtils } from "../util/OrmUtils"
+import {
+    getTransactionScope,
+    isTransactionScopeSupported,
+    runInTransactionScope,
+    type TransactionScope,
+} from "../util/TransactionScope"
 
 /**
  * Entity manager supposed to work with any entity, automatically find its repository and call its methods,
@@ -149,26 +155,77 @@ export class EntityManager {
         if (this.queryRunner?.isReleased)
             throw new QueryRunnerProviderAlreadyReleasedError()
 
-        // if query runner is already defined in this class, it means this entity manager was already created for a single connection
-        // if its not defined we create a new query runner - single connection where we'll execute all our operations
-        const queryRunner =
-            this.queryRunner ?? this.dataSource.createQueryRunner()
+        // an awaited dataSource.transaction() call inside a transaction callback
+        // is a nested transaction, not an independent one
+        const scope = getTransactionScope()
+        const isReentrantTransaction =
+            scope?.active === true && scope.dataSource === this.dataSource
+        const supportsTransactionScope = isTransactionScopeSupported()
+
+        // a transaction started on a manager which is not bound to an active
+        // transaction is an independent (top-level) transaction
+        const isIndependentTransaction =
+            !isReentrantTransaction && !this.queryRunner?.isTransactionActive
+
+        let queryRunner = this.queryRunner
+        let releaseTransactionLock: (() => void) | undefined
+
+        const executeTransaction = async (): Promise<T> => {
+            // if query runner is already defined in this class, it means this entity manager was already created for a single connection
+            // if its not defined we create a new query runner - single connection where we'll execute all our operations
+            queryRunner ??= this.dataSource.createQueryRunner()
+            const runner = queryRunner
+
+            try {
+                await runner.startTransaction(isolation)
+                const result = await runInTransaction(runner.manager)
+                await runner.commitTransaction()
+                return result
+            } catch (err) {
+                try {
+                    // we throw original error even if rollback thrown an error
+                    await runner.rollbackTransaction()
+                } catch (rollbackError) {}
+                throw err
+            }
+        }
 
         try {
-            await queryRunner.startTransaction(isolation)
-            const result = await runInTransaction(queryRunner.manager)
-            await queryRunner.commitTransaction()
-            return result
-        } catch (err) {
-            try {
-                // we throw original error even if rollback thrown an error
-                await queryRunner.rollbackTransaction()
-            } catch (rollbackError) {}
-            throw err
+            if (isIndependentTransaction && supportsTransactionScope) {
+                // drivers that use a single connection (e.g. sqlite) serialize
+                // independent transactions with a lock shared by the driver;
+                // without async context tracking nested calls cannot be
+                // recognized, so the previous behavior is kept instead
+                releaseTransactionLock =
+                    await this.dataSource.driver.acquireTransactionLock?.()
+
+                // nested dataSource.transaction() calls, including the ones made
+                // from transaction event subscribers, keep using savepoints
+                // instead of waiting for the lock held by this transaction
+                const transactionScope: TransactionScope = {
+                    dataSource: this.dataSource,
+                    active: true,
+                }
+                try {
+                    return await runInTransactionScope(
+                        transactionScope,
+                        executeTransaction,
+                    )
+                } finally {
+                    transactionScope.active = false
+                }
+            }
+
+            return await executeTransaction()
         } finally {
-            if (!this.queryRunner)
-                // if we used a new query runner provider then release it
-                await queryRunner.release()
+            const runner = queryRunner
+            try {
+                if (!this.queryRunner && runner)
+                    // if we used a new query runner provider then release it
+                    await runner.release()
+            } finally {
+                releaseTransactionLock?.()
+            }
         }
     }
 
