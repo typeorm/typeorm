@@ -340,6 +340,15 @@ export class DateUtils {
      */
     private static parseEnumValue(value: any, enumValues: any[]): string | any {
         const parsedValue = Number(value)
+        // Keep numeric precedence when both members serialize identically.
+        if (
+            typeof value === "string" &&
+            String(parsedValue) !== value &&
+            enumValues.includes(value)
+        ) {
+            return value
+        }
+
         return !isNaN(parsedValue) && enumValues.includes(parsedValue)
             ? parsedValue
             : value
