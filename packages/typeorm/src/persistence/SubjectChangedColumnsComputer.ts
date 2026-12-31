@@ -20,9 +20,25 @@ export class SubjectChangedColumnsComputer {
      * @param subjects List of subjects for which to compute changed columns.
      */
     compute(subjects: Subject[]) {
+        let insertedSubjects: Map<ObjectLiteral, Subject> | undefined
+        const getInsertedSubject = (entity: ObjectLiteral) => {
+            if (!insertedSubjects) {
+                const map = (insertedSubjects = new Map())
+                subjects.forEach((subject) => {
+                    if (
+                        subject.mustBeInserted &&
+                        subject.entity &&
+                        !map.has(subject.entity)
+                    )
+                        map.set(subject.entity, subject)
+                })
+            }
+            return insertedSubjects.get(entity)
+        }
+
         subjects.forEach((subject) => {
             this.computeDiffColumns(subject)
-            this.computeDiffRelationalColumns(subjects, subject)
+            this.computeDiffRelationalColumns(getInsertedSubject, subject)
         })
     }
 
@@ -238,11 +254,11 @@ export class SubjectChangedColumnsComputer {
     /**
      * Difference columns of the owning one-to-one and many-to-one columns.
      *
-     * @param allSubjects List of all subjects in the current operation.
+     * @param getInsertedSubject Finds an insertable subject by entity reference.
      * @param subject Subject for which to compute differentiated relational columns.
      */
     protected computeDiffRelationalColumns(
-        allSubjects: Subject[],
+        getInsertedSubject: (entity: ObjectLiteral) => Subject | undefined,
         subject: Subject,
     ): void {
         // if there is no persisted entity then nothing to compute changed in it
@@ -292,10 +308,10 @@ export class SubjectChangedColumnsComputer {
 
             // if there is an inserted subject for the related entity of the persisted entity then use it as related entity
             // this code is used for related entities without ids to be properly inserted (and then updated if needed)
-            const valueSubject = allSubjects.find(
-                (subject) =>
-                    subject.mustBeInserted && subject.entity === relatedEntity,
-            )
+            const valueSubject =
+                relatedEntity !== null && typeof relatedEntity === "object"
+                    ? getInsertedSubject(relatedEntity)
+                    : undefined
             if (valueSubject) relatedEntity = valueSubject
 
             // find if there is already a relation to be changed
