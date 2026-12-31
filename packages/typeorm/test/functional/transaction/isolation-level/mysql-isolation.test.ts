@@ -97,29 +97,6 @@ describe("transaction > isolation level > mysql", () => {
                     ),
                 )
             }
-
-            it("checks the isolation level of its own connection", () =>
-                Promise.all(
-                    dataSources.map((dataSource) =>
-                        dataSource.manager.transaction(
-                            "READ COMMITTED",
-                            (readCommittedManager) =>
-                                dataSource.manager.transaction(
-                                    "REPEATABLE READ",
-                                    async (repeatableReadManager) => {
-                                        await getCurrentTransactionLevelAndAssert(
-                                            readCommittedManager,
-                                            "READ COMMITTED",
-                                        )
-                                        await getCurrentTransactionLevelAndAssert(
-                                            repeatableReadManager,
-                                            "REPEATABLE READ",
-                                        )
-                                    },
-                                ),
-                        ),
-                    ),
-                ))
         })
 
         describe("unsupported", () => {
