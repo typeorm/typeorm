@@ -974,6 +974,10 @@ export class EntityMetadata {
         entity: ObjectLiteral,
         columns: ColumnMetadata[],
     ): ObjectLiteral | undefined {
+        if (columns.length === 1) {
+            return columns[0].getEntityValueMap(entity) ?? undefined
+        }
+
         return columns.reduce(
             (map, column) => {
                 const value = column.getEntityValueMap(entity)

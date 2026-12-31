@@ -15,10 +15,21 @@ import type { RelationMetadata } from "../../metadata/RelationMetadata"
  */
 export class ManyToManySubjectBuilder {
     // ---------------------------------------------------------------------
+    // Properties
+    // ---------------------------------------------------------------------
+
+    protected subjectByEntity = new Map<ObjectLiteral, Subject>()
+
+    // ---------------------------------------------------------------------
     // Constructor
     // ---------------------------------------------------------------------
 
-    constructor(protected subjects: Subject[]) {}
+    constructor(protected subjects: Subject[]) {
+        for (const subject of subjects) {
+            if (subject.entity && !this.subjectByEntity.has(subject.entity))
+                this.subjectByEntity.set(subject.entity, subject)
+        }
+    }
 
     // ---------------------------------------------------------------------
     // Public Methods
@@ -141,9 +152,7 @@ export class ManyToManySubjectBuilder {
                 relation.inverseEntityMetadata!.getEntityIdMap(relatedEntity)
 
             // try to find a subject of this related entity, maybe it was loaded or was marked for persistence
-            const relatedEntitySubject = this.subjects.find((subject) => {
-                return subject.entity === relatedEntity
-            })
+            const relatedEntitySubject = this.subjectByEntity.get(relatedEntity)
 
             // if subject with entity was found take subject identifier as relation id map since it may contain extra properties resolved
             if (relatedEntitySubject)
@@ -219,9 +228,7 @@ export class ManyToManySubjectBuilder {
                 relation.inverseEntityMetadata!.getEntityIdMap(relatedEntity)
 
             // try to find a subject of this related entity, maybe it was loaded or was marked for persistence
-            const relatedEntitySubject = this.subjects.find((subject) => {
-                return subject.entity === relatedEntity
-            })
+            const relatedEntitySubject = this.subjectByEntity.get(relatedEntity)
 
             // if subject with entity was found take subject identifier as relation id map since it may contain extra properties resolved
             if (relatedEntitySubject)
