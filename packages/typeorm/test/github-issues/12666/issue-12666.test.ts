@@ -251,6 +251,85 @@ describe("github issues > #12666 take(0) combined with a join returns all rows i
             }),
         ))
 
+    for (const method of ["getMany", "getOne", "getManyAndCount"] as const) {
+        it(`should reject a writable CTE the driver does not support on ${method} with take(0)`, () =>
+            Promise.all(
+                dataSources
+                    .filter(
+                        (dataSource) =>
+                            dataSource.driver.cteCapabilities.enabled &&
+                            !dataSource.driver.cteCapabilities.writable,
+                    )
+                    .map(async (dataSource) => {
+                        const insert = dataSource
+                            .createQueryBuilder()
+                            .insert()
+                            .into(Category)
+                            .values({ name: "d" })
+
+                        const query = dataSource
+                            .createQueryBuilder(Post, "post")
+                            .addCommonTableExpression(insert, "inserted")
+                            .take(0)
+
+                        await query[method]().should.be.rejectedWith(
+                            "Only select queries are supported in CTEs",
+                        )
+                    }),
+            ))
+    }
+
+    it("should preserve count caching for take(0) with a read-only CTE", () =>
+        Promise.all(
+            dataSources
+                .filter(
+                    (dataSource) => dataSource.driver.cteCapabilities.enabled,
+                )
+                .map(async (dataSource) => {
+                    const select = dataSource
+                        .createQueryBuilder(Category, "category")
+                        .select("category.id", "id")
+                    const query = dataSource
+                        .createQueryBuilder(Post, "post")
+                        .addCommonTableExpression(select, "selected")
+                        .take(0)
+                        .cache(true)
+
+                    expect(await query.getManyAndCount()).to.deep.equal([[], 3])
+                    await dataSource
+                        .getRepository(Post)
+                        .save({ title: "post #4" })
+                    expect(await query.getManyAndCount()).to.deep.equal([[], 3])
+                }),
+        ))
+
+    it("should count for take(0) with a pessimistic lock inside a transaction", () =>
+        Promise.all(
+            dataSources
+                .filter(
+                    (dataSource) =>
+                        !DriverUtils.isSQLiteFamily(dataSource.driver) &&
+                        dataSource.driver.options.type !== "spanner",
+                )
+                .map((dataSource) =>
+                    dataSource.transaction(async (manager) => {
+                        const query = manager
+                            .createQueryBuilder(Post, "post")
+                            .innerJoinAndSelect("post.categories", "category")
+                            .setLock("pessimistic_write")
+                            .take(0)
+
+                        expect(await query.getManyAndCount()).to.deep.equal([
+                            [],
+                            3,
+                        ])
+                        expect(query.expressionMap.lockMode).to.equal(
+                            "pessimistic_write",
+                        )
+                    }),
+                ),
+        ))
+
     it("should still require a transaction for a pessimistic lock, even for take(0)", () =>
         Promise.all(
             dataSources

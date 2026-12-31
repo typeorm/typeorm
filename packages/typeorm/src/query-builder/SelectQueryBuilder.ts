@@ -1953,6 +1953,20 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
         )
     }
 
+    /**
+     * Whether the query carries a CTE that may modify data.
+     * A raw SQL CTE counts as one, since its text is not inspected.
+     */
+    private mayModifyDataInCte(): boolean {
+        return (
+            this.dataSource.driver.cteCapabilities.writable === true &&
+            this.expressionMap.commonTableExpressions.some(
+                (cte) =>
+                    !InstanceChecker.isSelectQueryBuilder(cte.queryBuilder),
+            )
+        )
+    }
+
     private lazyCount(entitiesAndRaw: {
         entities: Entity[]
         raw: any[]
@@ -3234,13 +3248,12 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             .select(countSql, "cnt")
             .setOption("disable-global-order")
 
-        if (
-            this.takesNoRows() &&
-            this.hasCommonTableExpressions() &&
-            this.dataSource.driver.cteCapabilities.writable
-        ) {
-            // The count query must execute the CTE even on a cache hit.
-            countQuery.cache(false)
+        if (this.takesNoRows()) {
+            // there are no rows to lock, and some drivers reject a lock on an aggregate
+            countQuery.expressionMap.lockMode = undefined
+
+            // the count query must execute the CTE even on a cache hit
+            if (this.mayModifyDataInCte()) countQuery.cache(false)
         }
 
         const results = await countQuery.loadRawResults(queryRunner)
@@ -3541,10 +3554,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
             // query returns nothing, so a query carrying one still has to be sent.
             // a zero limit is enough to send it and keep no rows, and the only
             // drivers that accept a writable CTE also accept that limit
-            if (
-                this.hasCommonTableExpressions() &&
-                this.dataSource.driver.cteCapabilities.writable
-            ) {
+            if (this.mayModifyDataInCte()) {
                 return {
                     entities: [],
                     raw: await this.clone()
@@ -3553,6 +3563,10 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                         .loadRawResults(queryRunner),
                 }
             }
+
+            // building the CTEs rejects the ones the driver does not support, which
+            // must not be dropped silently just because no query is sent
+            this.createCteExpression()
 
             return { entities: [], raw: [] }
         }
