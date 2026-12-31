@@ -83,7 +83,16 @@ export class MigrationExecutor {
             }
 
             await queryRunner.beforeMigration()
-            await (migration.instance as any).up(queryRunner)
+            try {
+                await (migration.instance as any).up(queryRunner)
+            } catch (err) {
+                try {
+                    // we throw original error even if afterMigration thrown an error
+                    await queryRunner.afterMigration()
+                } catch (afterMigrationError) {}
+
+                throw err
+            }
             await queryRunner.afterMigration()
             await this.insertExecutedMigration(queryRunner, migration)
 
@@ -315,14 +324,17 @@ export class MigrationExecutor {
 
         // start transaction if its not started yet
         let transactionStartedByUs = false
-        if (this.transaction === "all" && !queryRunner.isTransactionActive) {
-            await queryRunner.beforeMigration()
-            await queryRunner.startTransaction()
-            transactionStartedByUs = true
-        }
-
-        // run all pending migrations in a sequence
         try {
+            if (
+                this.transaction === "all" &&
+                !queryRunner.isTransactionActive
+            ) {
+                await queryRunner.beforeMigration()
+                transactionStartedByUs = true
+                await queryRunner.startTransaction()
+            }
+
+            // run all pending migrations in a sequence
             for (const migration of pendingMigrations) {
                 if (this.fake) {
                     // directly insert migration record into the database if it is fake
@@ -334,8 +346,8 @@ export class MigrationExecutor {
 
                 if (migration.transaction && !queryRunner.isTransactionActive) {
                     await queryRunner.beforeMigration()
-                    await queryRunner.startTransaction()
                     transactionStartedByUs = true
+                    await queryRunner.startTransaction()
                 }
 
                 await migration
@@ -382,6 +394,10 @@ export class MigrationExecutor {
                     // we throw original error even if rollback thrown an error
                     await queryRunner.rollbackTransaction()
                 } catch (rollbackError) {}
+
+                try {
+                    await queryRunner.afterMigration()
+                } catch (afterMigrationError) {}
             }
 
             throw err
@@ -463,7 +479,16 @@ export class MigrationExecutor {
         try {
             if (!this.fake) {
                 await queryRunner.beforeMigration()
-                await migrationToRevert.instance!.down(queryRunner)
+                try {
+                    await migrationToRevert.instance!.down(queryRunner)
+                } catch (err) {
+                    try {
+                        // we throw original error even if afterMigration thrown an error
+                        await queryRunner.afterMigration()
+                    } catch (afterMigrationError) {}
+
+                    throw err
+                }
                 await queryRunner.afterMigration()
             }
 
