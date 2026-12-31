@@ -1,7 +1,10 @@
 import type { ObjectLiteral } from "../../common/ObjectLiteral"
 import type { Driver } from "../../driver/Driver"
 import { DriverUtils } from "../../driver/DriverUtils"
-import type { ColumnMetadata } from "../../metadata/ColumnMetadata"
+import {
+    type ColumnMetadata,
+    virtualPrimaryColumnValues,
+} from "../../metadata/ColumnMetadata"
 import type { EntityMetadata } from "../../metadata/EntityMetadata"
 import type { RelationMetadata } from "../../metadata/RelationMetadata"
 import type { QueryRunner } from "../../query-runner/QueryRunner"
@@ -282,13 +285,38 @@ export class RawSqlResultsToEntityTransformer {
             const value = result[key]
 
             if (value === undefined) continue
+            const isSelected =
+                this.selections.has(alias.name) ||
+                this.selections.has(`${alias.name}.${column.propertyPath}`)
+            const isVirtualPrimary =
+                column.isPrimary &&
+                !isSelected &&
+                this.expressionMap.relationLoadStrategy === "query"
             // we don't mark it as has data because if we will have all nulls in our object - we don't need such object
-            else if (value !== null && !column.isVirtualProperty) hasData = true
+            if (value !== null && !column.isVirtualProperty && !isVirtualPrimary)
+                hasData = true
 
-            column.setEntityValue(
-                entity,
-                this.driver.prepareHydratedValue(value, column),
+            const hydratedValue = this.driver.prepareHydratedValue(
+                value,
+                column,
             )
+            if (isVirtualPrimary) {
+                let virtualValues = (entity as any)[
+                    virtualPrimaryColumnValues
+                ] as Map<ColumnMetadata, any> | undefined
+                if (!virtualValues) {
+                    virtualValues = new Map()
+                    Object.defineProperty(entity, virtualPrimaryColumnValues, {
+                        value: virtualValues,
+                        enumerable: false,
+                        configurable: true,
+                        writable: true,
+                    })
+                }
+                virtualValues.set(column, hydratedValue)
+            } else {
+                column.setEntityValue(entity, hydratedValue)
+            }
         }
         return hasData
     }
@@ -456,7 +484,10 @@ export class RawSqlResultsToEntityTransformer {
                         (this.selections.has(aliasName) ||
                             this.selections.has(
                                 `${aliasName}.${column.propertyPath}`,
-                            )) &&
+                            ) ||
+                            (column.isPrimary &&
+                                this.expressionMap.relationLoadStrategy ===
+                                    "query")) &&
                         // if table inheritance is used make sure this column is not child's column
                         !metadata.childEntityMetadatas.some(
                             (childMetadata) =>

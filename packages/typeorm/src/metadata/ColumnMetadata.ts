@@ -13,6 +13,10 @@ import { InstanceChecker } from "../util/InstanceChecker"
 import { areUint8ArraysEqual, isUint8Array } from "../util/Uint8ArrayUtils"
 import type { VirtualColumnOptions } from "../decorator/options/VirtualColumnOptions"
 
+export const virtualPrimaryColumnValues = Symbol(
+    "typeorm:virtualPrimaryColumnValues",
+)
+
 /**
  * This metadata contains all information about entity's column.
  */
@@ -734,6 +738,19 @@ export class ColumnMetadata {
         transform: boolean = false,
     ): any | undefined {
         if (entity === undefined || entity === null) return entity
+
+        const virtualValues = (entity as any)[
+            virtualPrimaryColumnValues
+        ] as Map<ColumnMetadata, any> | undefined
+        if (virtualValues?.has(this)) {
+            let value = virtualValues.get(this)
+            if (transform && this.transformer)
+                value = ApplyValueTransformers.transformTo(
+                    this.transformer,
+                    value,
+                )
+            return value
+        }
 
         // extract column value from embeddeds of entity if column is in embedded
         let value: any = undefined
