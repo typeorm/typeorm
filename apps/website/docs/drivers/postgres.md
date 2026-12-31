@@ -212,3 +212,27 @@ await dataSource.manager
     .from("thing")
     .getMany()
 ```
+
+### Generated columns
+
+TypeORM supports the following generated column types for PostgreSQL and CockroachDB:
+
+- PostgreSQL:
+    - `STORED` generated columns are supported on PostgreSQL 12+.
+    - `VIRTUAL` generated columns are supported on PostgreSQL 18+.
+- CockroachDB:
+    - Both `STORED` and `VIRTUAL` generated columns are supported.
+
+For PostgreSQL 18+, use `generatedType: "VIRTUAL"` to compute a column when it is read. Omitting `generatedType` when `asExpression` is set also selects `VIRTUAL`. Use `generatedType: "STORED"` explicitly on PostgreSQL 12–17.
+
+```typescript
+@Column({ type: "integer" })
+price: number
+
+@Column({
+    type: "integer",
+    asExpression: '"price" * 2',
+    generatedType: "VIRTUAL",
+})
+doublePrice: number
+```

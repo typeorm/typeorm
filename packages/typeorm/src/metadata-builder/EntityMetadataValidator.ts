@@ -185,8 +185,12 @@ export class EntityMetadataValidator {
                 )
         }
 
-        // Postgres supports only STORED generated columns.
-        if (driver.options.type === "postgres") {
+        // Virtual generated columns require PostgreSQL 18.
+        if (
+            (driver.options.type === "postgres" ||
+                driver.options.type === "aurora-postgres") &&
+            !DriverUtils.isReleaseVersionOrGreater(driver, "18.0")
+        ) {
             const virtualColumn = entityMetadata.columns.find(
                 (column) =>
                     column.asExpression &&
@@ -195,7 +199,7 @@ export class EntityMetadataValidator {
             )
             if (virtualColumn)
                 throw new TypeORMError(
-                    `Column "${virtualColumn.propertyName}" of Entity "${entityMetadata.name}" is defined as VIRTUAL, but Postgres supports only STORED generated columns.`,
+                    `Column "${virtualColumn.propertyName}" of Entity "${entityMetadata.name}" is defined as VIRTUAL, but VIRTUAL generated columns require PostgreSQL 18 or later.`,
                 )
         }
 
