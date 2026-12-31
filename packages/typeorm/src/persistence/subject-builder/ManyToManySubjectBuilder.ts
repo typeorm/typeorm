@@ -279,10 +279,9 @@ export class ManyToManySubjectBuilder {
         relation: RelationMetadata,
         relationId: ObjectLiteral,
     ) {
-        const ownerEntityMap = relation.isOwning ? subject.entity! : relationId
-        const inverseEntityMap = relation.isOwning
-            ? relationId
-            : subject.entity!
+        const entity = subject.entityWithIds!
+        const ownerEntityMap = relation.isOwning ? entity : relationId
+        const inverseEntityMap = relation.isOwning ? relationId : entity
 
         const identifier: ObjectLiteral = {}
         relation.junctionEntityMetadata!.ownerColumns.forEach((column) => {

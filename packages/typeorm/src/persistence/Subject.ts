@@ -50,6 +50,11 @@ export class Subject {
     parentSubject?: Subject
 
     /**
+     * Relation of the parent subject from which this subject was created by cascades.
+     */
+    parentSubjectRelation?: RelationMetadata
+
+    /**
      * Gets entity sent to the persistence (e.g. changed entity).
      * If entity is not set then this subject is created only for the entity loaded from the database,
      * or this subject is used for the junction operation (junction operations are relying only on identifier).
@@ -141,6 +146,7 @@ export class Subject {
     constructor(options: {
         metadata: EntityMetadata
         parentSubject?: Subject
+        parentSubjectRelation?: RelationMetadata
         entity?: ObjectLiteral
         canBeInserted?: boolean
         canBeUpdated?: boolean
@@ -153,6 +159,7 @@ export class Subject {
         this.metadata = options.metadata
         this.entity = options.entity
         this.parentSubject = options.parentSubject
+        this.parentSubjectRelation = options.parentSubjectRelation
         if (options.canBeInserted !== undefined)
             this.canBeInserted = options.canBeInserted
         if (options.canBeUpdated !== undefined)
@@ -231,6 +238,16 @@ export class Subject {
         )
     }
 
+    /**
+     * Gets the entity including its ids. If the entity itself does not contain all of them,
+     * this is a copy which also contains the ids of the parent subject.
+     */
+    get entityWithIds(): ObjectLiteral | undefined {
+        return this.metadata.getEntityIdMap(this.entity)
+            ? this.entity
+            : this.entityWithFulfilledIds
+    }
+
     // -------------------------------------------------------------------------
     // Public Methods
     // -------------------------------------------------------------------------
@@ -249,7 +266,7 @@ export class Subject {
                 // if entity was just inserted valueSets must contain all values from the entity and values just inserted in the database
                 // so, here we check if we have a value set then we simply use it as value to get our reference column values
                 // otherwise simply use an entity which cannot be just inserted at the moment and have all necessary data
-                value = value.insertedValueSet ?? value.entity
+                value = value.insertedValueSet ?? value.entityWithIds
             }
             // value = changeMap.valueFactory ? changeMap.valueFactory(value) : changeMap.column.createValueMap(value);
 
@@ -310,14 +327,10 @@ export class Subject {
             this.entityWithFulfilledIds = Object.assign({}, this.entity)
             if (this.parentSubject) {
                 this.metadata.primaryColumns.forEach((primaryColumn) => {
-                    if (
-                        primaryColumn.relationMetadata
-                            ?.inverseEntityMetadata ===
-                        this.parentSubject!.metadata
-                    ) {
+                    if (this.isLinkedToParentBy(primaryColumn)) {
                         const value =
                             primaryColumn.referencedColumn!.getEntityValue(
-                                this.parentSubject!.entity!,
+                                this.parentSubject!.entityWithIds!,
                             )
                         primaryColumn.setEntityValue(
                             this.entityWithFulfilledIds!,
@@ -332,5 +345,46 @@ export class Subject {
         } else if (this.databaseEntity) {
             this.identifier = this.metadata.getEntityIdMap(this.databaseEntity)
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Private Methods
+    // -------------------------------------------------------------------------
+
+    /**
+     * Checks if the given primary column references the parent subject.
+     *
+     * @param primaryColumn
+     */
+    private isLinkedToParentBy(primaryColumn: ColumnMetadata): boolean {
+        const relation = primaryColumn.relationMetadata
+        if (!relation) return false
+
+        const parentRelation = this.parentSubjectRelation
+        const isParentType =
+            relation.inverseEntityMetadata === this.parentSubject!.metadata
+        if (!parentRelation?.isOneToMany && !parentRelation?.isOneToOneNotOwner)
+            return isParentType
+
+        // this entity has the foreign key, so it is linked by the inverse relation
+        // compare paths, because inherited entities have their own relation metadata
+        if (
+            relation.propertyPath ===
+            parentRelation.inverseRelation?.propertyPath
+        )
+            return true
+
+        // the parent can contain this entity in multiple relations, e.g. if it is linked to itself
+        const isInheritedParentType =
+            relation.inverseEntityMetadata.childEntityMetadatas.includes(
+                this.parentSubject!.metadata,
+            )
+        if (!isParentType && !isInheritedParentType) return false
+        const linked = relation.inverseRelation?.getEntityValue(
+            this.parentSubject!.entity!,
+        )
+        return Array.isArray(linked)
+            ? linked.includes(this.entity)
+            : linked !== undefined && linked === this.entity
     }
 }
