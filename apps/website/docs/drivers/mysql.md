@@ -78,6 +78,55 @@ See [Data Source Options](../data-source/2-data-source-options.md) for the commo
 
 Additional options can be added to the `extra` object and will be passed directly to the client library. See more in the [mysql2 documentation](https://sidorares.github.io/node-mysql2/docs).
 
+## Test a conditional decrement
+
+To test `Repository.decrement` against a temporary endpoint, map the connection's `user` to the `username` option on `DataSource`. Define the two columns with `EntitySchema` and leave schema synchronization disabled.
+
+This example uses MyLiteDB, a MySQL-compatible test server. Install it with `npm install --save-dev mylitedb` alongside TypeORM and `mysql2`. Save the example as `stock.mjs` and run `node stock.mjs` with Node.js 24 or 26.
+
+```js
+import assert from "node:assert/strict"
+import { DataSource, EntitySchema, MoreThanOrEqual } from "typeorm"
+import { withServer } from "mylitedb/testing"
+
+const books = new EntitySchema({
+    name: "books",
+    columns: {
+        id: { type: Number, primary: true },
+        stock: { type: Number },
+    },
+})
+
+await withServer(async (server) => {
+    await server.query("CREATE TABLE books (id INT PRIMARY KEY, stock INT NOT NULL)")
+    await server.query("INSERT INTO books VALUES (1, 5), (2, 10)")
+    const { user, host, port, database, password } = server.connectionOptions
+    const source = await new DataSource({
+        type: "mysql",
+        username: user,
+        host, port, database, password,
+        entities: [books],
+    }).initialize()
+
+    try {
+        const repo = source.getRepository(books)
+        for (const quantity of [2, 7]) {
+            await repo.decrement(
+                { id: 1, stock: MoreThanOrEqual(quantity) },
+                "stock",
+                quantity,
+            )
+            assert.equal((await repo.findOneByOrFail({ id: 1 })).stock, 3)
+            assert.equal((await repo.findOneByOrFail({ id: 2 })).stock, 10)
+        }
+    } finally {
+        await source.destroy()
+    }
+})
+```
+
+The first update reserves two copies. The second requests seven, so `MoreThanOrEqual` excludes the row. The other book keeps all ten copies. The data source closes before the temporary server stops. Verify locking and transaction behavior on your target MySQL version separately.
+
 ## Column Types
 
 `bit`, `int`, `integer`, `tinyint`, `smallint`, `mediumint`, `bigint`, `float`, `double`, `double precision`, `dec`, `decimal`, `numeric`, `fixed`, `bool`, `boolean`, `date`, `datetime`, `timestamp`, `time`, `year`, `char`, `nchar`, `national char`, `varchar`, `nvarchar`, `national varchar`, `text`, `tinytext`, `mediumtext`, `blob`, `longtext`, `tinyblob`, `mediumblob`, `longblob`, `enum`, `set`, `json`, `binary`, `varbinary`, `geometry`, `point`, `linestring`, `polygon`, `multipoint`, `multilinestring`, `multipolygon`, `geometrycollection`, `uuid`, `inet4`, `inet6`
