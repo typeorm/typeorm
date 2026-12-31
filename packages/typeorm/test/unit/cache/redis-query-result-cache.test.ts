@@ -175,6 +175,24 @@ describe("RedisQueryResultCache", () => {
             await expect(cache.clear()).to.be.rejectedWith("refresh failed")
             expect(flushdb.called).to.be.false
         })
+
+        it("rejects if a cluster has no known masters", async () => {
+            loadStub.returns({})
+            const cache = new RedisQueryResultCache(
+                mockDataSource as DataSource,
+                "ioredis/cluster",
+            )
+            ;(cache as any).client = {
+                cluster: sandbox.stub().resolves(),
+                refreshSlotsCache: (callback: (error?: Error) => void) =>
+                    callback(),
+                nodes: () => [],
+            }
+
+            await expect(cache.clear()).to.be.rejectedWith(
+                "no master nodes were found",
+            )
+        })
     })
 
     describe("remove", () => {

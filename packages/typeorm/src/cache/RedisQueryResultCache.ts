@@ -193,9 +193,13 @@ export class RedisQueryResultCache implements QueryResultCache {
                     error ? reject(error) : resolve(),
                 )
             })
-            await Promise.all(
-                this.client.nodes("master").map((node: any) => node.flushdb()),
-            )
+            const masters = this.client.nodes("master")
+            if (masters.length === 0) {
+                throw new TypeORMError(
+                    "Cannot clear the cache because no master nodes were found in the Redis cluster.",
+                )
+            }
+            await Promise.all(masters.map((node: any) => node.flushdb()))
         } else {
             await this.client.flushdb()
         }
