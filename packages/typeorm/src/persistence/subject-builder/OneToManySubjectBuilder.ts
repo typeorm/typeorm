@@ -81,6 +81,10 @@ export class OneToManySubjectBuilder {
             }
         }
 
+        const normalizedDatabaseIds = relatedEntityDatabaseRelationIds.map(
+            (id) => relation.inverseEntityMetadata.normalizeEntityIdMap(id),
+        )
+
         // get related entities of persisted entity
         // by example: get categories from the passed to persist post entity
         let relatedEntities: ObjectLiteral[] = relation.getEntityValue(
@@ -136,15 +140,17 @@ export class OneToManySubjectBuilder {
 
             // check if this binding really exist in the database
             // by example: find our category if its already bind in the database
-            const relationIdInDatabaseSubjectRelation =
-                relatedEntityDatabaseRelationIds.find(
-                    (relatedDatabaseEntityRelationId) => {
-                        return OrmUtils.compareIds(
-                            relationIdMap,
-                            relatedDatabaseEntityRelationId,
-                        )
-                    },
+            const normalizedRelationId =
+                relation.inverseEntityMetadata.normalizeEntityIdMap(
+                    relationIdMap,
                 )
+            const relationIdInDatabaseSubjectRelation:
+                ObjectLiteral | undefined =
+                relatedEntityDatabaseRelationIds[
+                    normalizedDatabaseIds.findIndex((databaseId) =>
+                        OrmUtils.compareIds(normalizedRelationId, databaseId),
+                    )
+                ]
 
             // if relationIdMap DOES NOT exist in the subject's relation in the database it means its a new relation and we need to "bind" them
             // by example: this will tell category to insert into its post relation our post we are working with
@@ -176,7 +182,9 @@ export class OneToManySubjectBuilder {
             // what exist in this array and does not exist in the database are newly inserted relations
             // what does not exist in this array, but exist in the database are removed relations
             // removed relations are set to null from inverse side of relation
-            relatedPersistedEntityRelationIds.push(relationIdMap)
+            relatedPersistedEntityRelationIds.push(
+                relationIdInDatabaseSubjectRelation ?? relationIdMap,
+            )
         })
 
         // find what related entities were added and what were removed based on difference between what we save and what database has

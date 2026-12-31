@@ -130,11 +130,17 @@ export class SubjectDatabaseEntityLoader {
             // and insert that entity into database entity of the found subjects.
             // A single entity can be applied to many subjects as there might be duplicates.
             // This will likely result in the same row being updated multiple times during a transaction.
+            const metadata = allSubjects[0].metadata
+            const subjectIds = allIds.map((id) =>
+                metadata.normalizeEntityIdMap(id),
+            )
             entities.forEach((entity) => {
-                const entityId = allSubjects[0].metadata.getEntityIdMap(entity)
-                allSubjects.forEach((subject) => {
+                const entityId = metadata.normalizeEntityIdMap(
+                    metadata.getEntityIdMap(entity),
+                )
+                allSubjects.forEach((subject, index) => {
                     if (subject.databaseEntity) return
-                    if (OrmUtils.compareIds(subject.identifier, entityId))
+                    if (OrmUtils.compareIds(subjectIds[index], entityId))
                         subject.databaseEntity = entity
                 })
             })

@@ -117,6 +117,10 @@ export class ManyToManySubjectBuilder {
             }
         }
 
+        const normalizeId = (id: ObjectLiteral | undefined) =>
+            relation.inverseEntityMetadata.normalizeEntityIdMap(id)
+        const normalizedDatabaseIds = databaseRelatedEntityIds.map(normalizeId)
+
         // extract entity's relation value
         // by example: categories inside our post (subject.entity is post)
         let relatedEntities: ObjectLiteral[] = relation.getEntityValue(
@@ -165,13 +169,12 @@ export class ManyToManySubjectBuilder {
 
             // try to find related entity in the database
             // by example: find post's category in the database post's categories
-            const relatedEntityExistInDatabase = databaseRelatedEntityIds.find(
-                (databaseRelatedEntityRelationId) => {
-                    return OrmUtils.compareIds(
-                        databaseRelatedEntityRelationId,
-                        relatedEntityRelationIdMap,
-                    )
-                },
+            const normalizedRelatedEntityId = normalizeId(
+                relatedEntityRelationIdMap,
+            )
+            const relatedEntityExistInDatabase = normalizedDatabaseIds.some(
+                (databaseId) =>
+                    OrmUtils.compareIds(databaseId, normalizedRelatedEntityId),
             )
 
             // if entity is found then don't do anything - it means binding in junction table already exist, we don't need to add anything
@@ -235,17 +238,16 @@ export class ManyToManySubjectBuilder {
         })
 
         // now from all entities in the persisted entity find only those which aren't found in the db
+        const normalizedChangedIds =
+            changedInverseEntityRelationIds.map(normalizeId)
         const removedJunctionEntityIds = databaseRelatedEntityIds.filter(
-            (existRelationId) => {
-                return !changedInverseEntityRelationIds.find(
-                    (changedRelationId) => {
-                        return OrmUtils.compareIds(
-                            changedRelationId,
-                            existRelationId,
-                        )
-                    },
-                )
-            },
+            (_, index) =>
+                !normalizedChangedIds.some((changedId) =>
+                    OrmUtils.compareIds(
+                        changedId,
+                        normalizedDatabaseIds[index],
+                    ),
+                ),
         )
 
         // finally create a new junction remove operations for missing related entities

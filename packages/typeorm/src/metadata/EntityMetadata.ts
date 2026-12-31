@@ -525,6 +525,12 @@ export class EntityMetadata {
      */
     comment?: string
 
+    /**
+     * Primary columns which the database stores as UUIDs.
+     * Computed on first use, because it can depend on the version of the database.
+     */
+    private nativeUuidPrimaryColumns?: ColumnMetadata[]
+
     // ---------------------------------------------------------------------
     // Constructor
     // ---------------------------------------------------------------------
@@ -698,7 +704,66 @@ export class EntityMetadata {
         const secondEntityIdMap = this.getEntityIdMap(secondEntity)
         if (!secondEntityIdMap) return false
 
-        return OrmUtils.compareIds(firstEntityIdMap, secondEntityIdMap)
+        return this.compareEntityIdMaps(firstEntityIdMap, secondEntityIdMap)
+    }
+
+    /**
+     * Compares two entity id maps.
+     * The case of ids is ignored if the database stores them as UUIDs.
+     *
+     * @param firstIdMap
+     * @param secondIdMap
+     */
+    compareEntityIdMaps(
+        firstIdMap: ObjectLiteral | undefined,
+        secondIdMap: ObjectLiteral | undefined,
+    ): boolean {
+        return OrmUtils.compareIds(
+            this.normalizeEntityIdMap(firstIdMap),
+            this.normalizeEntityIdMap(secondIdMap),
+        )
+    }
+
+    /**
+     * Prepares an entity id map for a comparison with other ids:
+     * lowercases ids which the database stores as UUIDs.
+     *
+     * @param idMap
+     */
+    normalizeEntityIdMap(
+        idMap: ObjectLiteral | undefined,
+    ): ObjectLiteral | undefined {
+        // values of columns with a transformer can have any format
+        this.nativeUuidPrimaryColumns ??= this.primaryColumns.filter(
+            (column) => !column.transformer && column.hasNativeUuidType(),
+        )
+
+        if (
+            this.nativeUuidPrimaryColumns.length === 0 ||
+            !ObjectUtils.isObject(idMap)
+        )
+            return idMap
+
+        // most ids have a single value, there is no need to copy anything then
+        const [firstColumn] = this.nativeUuidPrimaryColumns
+        if (!firstColumn.embeddedMetadata && Object.keys(idMap).length === 1) {
+            const id = firstColumn.getEntityValue(idMap)
+            return typeof id === "string"
+                ? firstColumn.createValueMap(id.toLowerCase())
+                : idMap
+        }
+
+        const normalizedIdMap: ObjectLiteral = OrmUtils.mergeDeep({}, idMap)
+        for (const column of this.nativeUuidPrimaryColumns) {
+            const id = column.getEntityValue(idMap)
+            if (typeof id === "string")
+                OrmUtils.mergeDeep(
+                    normalizedIdMap,
+                    column.createValueMap(id.toLowerCase()),
+                )
+        }
+
+        return normalizedIdMap
     }
 
     /**
