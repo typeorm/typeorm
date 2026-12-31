@@ -742,15 +742,6 @@ export class ColumnMetadata {
         const virtualValues = (entity as any)[
             virtualPrimaryColumnValues
         ] as Map<ColumnMetadata, any> | undefined
-        if (virtualValues?.has(this)) {
-            let value = virtualValues.get(this)
-            if (transform && this.transformer)
-                value = ApplyValueTransformers.transformTo(
-                    this.transformer,
-                    value,
-                )
-            return value
-        }
 
         // extract column value from embeddeds of entity if column is in embedded
         let value: any = undefined
@@ -857,6 +848,10 @@ export class ColumnMetadata {
             } else {
                 value = entity[this.propertyName]
             }
+        }
+
+        if (value === undefined && virtualValues?.has(this)) {
+            value = virtualValues.get(this)
         }
 
         if (transform && this.transformer)
