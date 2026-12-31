@@ -124,6 +124,7 @@ export class Post {
 
 You can define a method with any name in the entity and mark it with `@BeforeSoftRemove`
 and TypeORM will call it before an entity is soft removed using repository/manager `softRemove`.
+Changes made to the entity in this method are saved.
 Example:
 
 ```typescript
@@ -156,6 +157,7 @@ export class Post {
 
 You can define a method with any name in the entity and mark it with `@BeforeRecover`
 and TypeORM will call it before an entity is recovered using repository/manager `recover`.
+Changes made to the entity in this method are saved.
 Example:
 
 ```typescript
