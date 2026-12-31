@@ -3078,17 +3078,17 @@ export class SqlServerQueryRunner
                     this.driver.parseTableName(viewPath)
 
                 schema ??= currentSchema
-                return `("T"."SCHEMA" = '${schema}' AND "T"."NAME" = '${name}')`
+                return `("t"."schema" = '${schema}' AND "t"."name" = '${name}')`
             })
             .join(" OR ")
 
         const query = dbNames
             .map((dbName) => {
                 return (
-                    `SELECT "T".*, "V"."CHECK_OPTION" FROM ${this.escapePath(
+                    `SELECT "t".*, "v"."CHECK_OPTION" FROM ${this.escapePath(
                         this.getTypeormMetadataTableName(),
                     )} "t" ` +
-                    `INNER JOIN "${dbName}"."INFORMATION_SCHEMA"."VIEWS" "V" ON "V"."TABLE_SCHEMA" = "T"."SCHEMA" AND "v"."TABLE_NAME" = "T"."NAME" WHERE "T"."TYPE" = '${
+                    `INNER JOIN "${dbName}"."INFORMATION_SCHEMA"."VIEWS" "v" ON "v"."TABLE_SCHEMA" = "t"."schema" AND "v"."TABLE_NAME" = "t"."name" WHERE "t"."type" = '${
                         MetadataTableType.VIEW
                     }' ${viewsCondition ? `AND (${viewsCondition})` : ""}`
                 )

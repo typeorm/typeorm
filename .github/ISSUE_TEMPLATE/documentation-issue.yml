@@ -9,7 +9,7 @@ body:
       value: >-
         Have a question?  This is the TypeORM issue tracker - and not the right
         place for general support or questions.  Instead, check the [“Support"
-        Documentation](https://github.com/typeorm/typeorm/blob/master/docs/support.md
+        Documentation](https://github.com/typeorm/typeorm/blob/master/apps/website/docs/help/4-support.md
 
         ) on the best places to ask questions!
   - type: textarea
