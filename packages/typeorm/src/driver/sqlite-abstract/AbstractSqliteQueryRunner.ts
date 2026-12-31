@@ -109,13 +109,7 @@ export abstract class AbstractSqliteQueryRunner
                     await this.query("PRAGMA read_uncommitted = false")
                 }
             }
-            try {
-                await this.query("BEGIN TRANSACTION")
-            } catch (err) {
-                // not ours to roll back if the caller opened one with raw SQL
-                this.isTransactionActive = false
-                throw err
-            }
+            await this.query("BEGIN TRANSACTION")
         } else {
             await this.query(`SAVEPOINT typeorm_${this.transactionDepth}`)
         }

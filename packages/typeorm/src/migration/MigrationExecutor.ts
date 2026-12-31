@@ -464,9 +464,8 @@ export class MigrationExecutor {
                 this.transaction !== "none" &&
                 !queryRunner.isTransactionActive
             ) {
-                // set first, a subscriber can throw once the transaction is open
-                transactionStartedByUs = true
                 await queryRunner.startTransaction()
+                transactionStartedByUs = true
             }
 
             if (!this.fake) await migrationToRevert.instance!.down(queryRunner)

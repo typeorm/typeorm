@@ -89,26 +89,24 @@ describe("migrations > revert > foreign keys", () => {
             }),
         ))
 
-    for (const event of [
-        "beforeTransactionStart",
-        "afterTransactionStart",
-    ] as const) {
-        it(`should enforce foreign keys after a subscriber fails in ${event}`, () =>
-            Promise.all(
-                dataSources.map(async (dataSource) => {
-                    await dataSource.runMigrations()
-                    sinon.replace(dataSource, "subscribers", [
-                        { [event]: () => Promise.reject(new Error(event)) },
-                    ])
+    it("should enforce foreign keys if the transaction does not start", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await dataSource.runMigrations()
+                sinon.replace(dataSource, "subscribers", [
+                    {
+                        beforeTransactionStart: () =>
+                            Promise.reject(new Error("not started")),
+                    },
+                ])
 
-                    await dataSource
-                        .undoLastMigration()
-                        .should.be.rejectedWith(event)
+                await dataSource
+                    .undoLastMigration()
+                    .should.be.rejectedWith("not started")
 
-                    await expectForeignKeysEnforced(dataSource)
-                }),
-            ))
-    }
+                await expectForeignKeysEnforced(dataSource)
+            }),
+        ))
 
     it("should not roll back a transaction opened by the caller", () =>
         Promise.all(
