@@ -10,11 +10,11 @@ export class Post {
     @Column("cube", {
         nullable: true,
     })
-    mainColor: number[]
+    mainColor: number[] | number[][]
 
     @Column("cube", {
         nullable: true,
         array: true,
     })
-    colors: number[][]
+    colors: (number[] | number[][] | null | undefined)[]
 }
