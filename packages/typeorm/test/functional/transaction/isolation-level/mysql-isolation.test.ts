@@ -19,7 +19,10 @@ const getCurrentTransactionLevelAndAssert = async (
     entityManager: EntityManager,
     expectedIsolationLevel: string,
 ) => {
-    const query = `SELECT isolation_level FROM performance_schema.events_transactions_current WHERE state = 'ACTIVE'`
+    const query = `SELECT isolation_level FROM performance_schema.events_transactions_current
+        WHERE state = 'ACTIVE' AND THREAD_ID = (
+            SELECT THREAD_ID FROM performance_schema.threads WHERE PROCESSLIST_ID = CONNECTION_ID()
+        )`
     const actualIsolationLevel = (await entityManager.query(query))[0]
         .isolation_level
     expect(actualIsolationLevel).to.equal(expectedIsolationLevel)
