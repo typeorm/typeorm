@@ -44,6 +44,8 @@ You can omit `@JoinColumn` in a `@ManyToOne` / `@OneToMany` relation.
 If you want to use `@OneToMany`, `@ManyToOne` is required. However, the inverse is not required: If you only care about the `@ManyToOne` relationship, you can define it without having `@OneToMany` on the related entity.
 Where you set `@ManyToOne` - its related entity will have "relation id" and foreign key.
 
+> Note: In ESM projects, entities that import each other can fail to load. See [Avoid circular import errors](./6-relations-faq.md#avoid-circular-import-errors).
+
 This example will produce following tables:
 
 ```text

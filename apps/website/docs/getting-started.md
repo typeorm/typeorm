@@ -807,7 +807,8 @@ The owning side of a relationship contains a column with a foreign key in the da
 
 ### Relations in ESM projects
 
-If you use ESM in your TypeScript project, you should use the `Relation` wrapper type in relation properties to avoid circular dependency issues.
+If you use ESM in your TypeScript project, you should use the `Relation` wrapper type in relation properties to avoid errors caused by circular imports.
+To remove the circular import itself, see [Avoid circular import errors](./relations/6-relations-faq.md#avoid-circular-import-errors).
 Let's modify our entities:
 
 ```typescript

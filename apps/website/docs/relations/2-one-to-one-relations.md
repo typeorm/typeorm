@@ -161,6 +161,8 @@ export class User {
 We just made our relation bi-directional. Note, inverse relation does not have a `@JoinColumn`.
 `@JoinColumn` must only be on one side of the relation - on the table that will own the foreign key.
 
+> Note: In ESM projects, entities that import each other can fail to load. See [Avoid circular import errors](./6-relations-faq.md#avoid-circular-import-errors).
+
 Bi-directional relations allow you to join relations from both sides using `QueryBuilder`:
 
 ```typescript
