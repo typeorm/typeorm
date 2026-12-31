@@ -40,3 +40,5 @@ export class AddIndexTIMESTAMP implements MigrationInterface {
     }
 }
 ```
+
+The `transaction` property is also respected when reverting a migration, so `down` in the example above is executed outside of a transaction. As with running migrations, a migration cannot opt out of the transaction in the `all` transaction mode: reverting a migration that sets `transaction` to `false` fails, so use `--transaction each` or `--transaction none`.
