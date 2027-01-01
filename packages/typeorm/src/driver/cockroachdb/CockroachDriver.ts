@@ -791,7 +791,7 @@ export class CockroachDriver implements Driver {
                     return `${expr}::${enumName}[]`
                 }
             } else {
-                return `'${defaultValue}'`
+                return `'${String(defaultValue).replaceAll("'", "''")}'`
             }
         } else if (typeof defaultValue === "number") {
             return `(${defaultValue})`
