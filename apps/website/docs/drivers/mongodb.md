@@ -115,6 +115,14 @@ npm install mongodb
 
 Additional options can be added to the `extra` object and will be passed directly to the client library. See more in `mongodb`'s documentation for [Connection Options](https://mongodb-node.netlify.app/docs/drivers/node/current/connect/connection-options/).
 
+## Logging
+
+MongoDB supports the `logging`, `logger`, and `maxQueryExecutionTime` options. Command monitoring is enabled at connection time for query or error logging, slow-command logging, debug logging, and custom loggers. Empty logging arrays and unrelated levels such as `["schema"]` do not enable command monitoring.
+
+When monitoring is active, logger replacements and filter changes made with `dataSource.setOptions()` take effect without reconnecting. If monitoring was disabled when the connection was created, reconnect with `dataSource.destroy()` and `dataSource.initialize()` after enabling logging. Explicitly requested native `monitorCommands` remains enabled independently of TypeORM's logging filters.
+
+Slow-command durations exclude time spent in TypeORM's query logger and are reported for failed commands too. Logger failures are reported through a best-effort console warning and do not change database operation results.
+
 ## Defining entities and columns
 
 Defining entities and columns is almost the same as in relational databases,

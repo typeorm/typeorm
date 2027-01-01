@@ -4,6 +4,7 @@ import sinon from "sinon"
 import { DataSource } from "../../../../src"
 import type { MongoDriver } from "../../../../src/driver/mongodb/MongoDriver"
 import type { CommandStartedEvent } from "../../../../src/driver/mongodb/typings"
+import { DateUtils } from "../../../../src/util/DateUtils"
 import {
     closeTestingConnections,
     createTestingConnections,
@@ -108,12 +109,12 @@ describe("mongodb > logging", () => {
         }
     })
 
-    for (const logging of [false, ["error"]] as const) {
+    for (const logging of [false, ["error"], [], ["schema"]] as const) {
         it(`should respect logging: ${JSON.stringify(logging)}`, async () => {
             for (const source of dataSources) {
                 const dataSource = new DataSource({
                     ...source.options,
-                    logging: logging === false ? false : ["error"],
+                    logging: logging === false ? false : [...logging],
                     dropSchema: false,
                     synchronize: false,
                 })
@@ -130,11 +131,14 @@ describe("mongodb > logging", () => {
                     await expect(
                         repository.createCursor({ $invalid: true }).toArray(),
                     ).to.be.rejected
-                    expect(output.called).to.equal(logging !== false)
+                    const errorsEnabled =
+                        logging !== false &&
+                        logging.some((level) => level === "error")
+                    expect(output.called).to.equal(errorsEnabled)
                     expect(
                         (dataSource.driver as MongoDriver).queryRunner!
                             .databaseConnection.options.monitorCommands,
-                    ).to.equal(logging !== false)
+                    ).to.equal(errorsEnabled)
                     output.restore()
                 } finally {
                     await dataSource.destroy()
@@ -178,6 +182,7 @@ describe("mongodb > logging", () => {
     })
 
     it("should match slow command events to their parameters and clear completed requests", async () => {
+        sinon.stub(DateUtils, "performanceNow").returns(0)
         for (const source of dataSources) {
             const dataSource = new DataSource({
                 ...source.options,
