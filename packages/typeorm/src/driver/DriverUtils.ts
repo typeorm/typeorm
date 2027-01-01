@@ -148,6 +148,7 @@ export class DriverUtils {
     // -------------------------------------------------------------------------
     // Private Static Methods
     // -------------------------------------------------------------------------
+
     /**
      * Merges options parsed from a connection url with explicitly given
      * options. Explicit options take precedence over url parameters, as
@@ -325,6 +326,7 @@ export class DriverUtils {
         }
         return value
     }
+
     private static parseCredentials(base: string): {
         username: string
         password: string
