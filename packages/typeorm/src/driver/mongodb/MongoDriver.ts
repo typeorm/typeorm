@@ -26,6 +26,7 @@ import type { IsolationLevel } from "../types/IsolationLevel"
 import type { UpsertType } from "../types/UpsertType"
 import type { MongoDataSourceOptions } from "./MongoDataSourceOptions"
 import { MongoQueryRunner } from "./MongoQueryRunner"
+import type { MongoClient } from "./typings"
 
 /**
  * Organizes communication with MongoDB.
@@ -241,16 +242,25 @@ export class MongoDriver implements Driver {
      */
     async connect(): Promise<void> {
         const options = DriverUtils.buildMongoDBDriverOptions(this.options)
+        const connectionOptions = this.buildConnectionOptions(options)
+        const logCommands =
+            Boolean(this.options.logging) ||
+            Boolean(this.options.maxQueryExecutionTime) ||
+            this.options.logger === "debug" ||
+            ObjectUtils.isObject(this.options.logger)
+        if (logCommands) connectionOptions.monitorCommands = true
 
-        const client = await this.mongodb.MongoClient.connect(
+        const client: MongoClient = await this.mongodb.MongoClient.connect(
             this.buildConnectionUrl(options),
-            this.buildConnectionOptions(options),
+            connectionOptions,
         )
 
         this.queryRunner = new MongoQueryRunner(this.dataSource, client)
         ObjectUtils.assign(this.queryRunner, {
             manager: this.dataSource.manager,
         })
+
+        if (logCommands) this.enableCommandLogging(client, this.queryRunner)
     }
 
     afterConnect(): Promise<void> {
@@ -584,6 +594,83 @@ export class MongoDriver implements Driver {
         }
 
         return connectionString
+    }
+
+    /**
+     * Forwards native command events to the configured TypeORM logger.
+     *
+     * @param client
+     * @param queryRunner
+     */
+    private enableCommandLogging(
+        client: MongoClient,
+        queryRunner: MongoQueryRunner,
+    ): void {
+        const commands = new Map<
+            number,
+            { query: string; parameters: ObjectLiteral }
+        >()
+        const logger = this.dataSource.logger
+
+        client.on("commandStarted", (event) => {
+            const command = {
+                query: `${event.databaseName}.${event.commandName}`,
+                parameters: event.command,
+            }
+            commands.set(event.requestId, command)
+            logger.logQuery(command.query, command.parameters, queryRunner)
+        })
+
+        client.on("commandSucceeded", (event) => {
+            const command = commands.get(event.requestId)
+            commands.delete(event.requestId)
+            if (!command) return
+
+            const reply = event.reply as {
+                writeErrors?: { errmsg: string }[]
+                writeConcernError?: { errmsg: string }
+            }
+            const errors =
+                reply?.writeErrors?.map((error) => error.errmsg) ?? []
+            if (reply?.writeConcernError)
+                errors.push(reply.writeConcernError.errmsg)
+            if (errors.length) {
+                logger.logQueryError(
+                    errors.join("; "),
+                    command.query,
+                    command.parameters,
+                    queryRunner,
+                )
+                return
+            }
+
+            const maxQueryExecutionTime = this.options.maxQueryExecutionTime
+            if (
+                maxQueryExecutionTime &&
+                event.duration > maxQueryExecutionTime
+            ) {
+                logger.logQuerySlow(
+                    event.duration,
+                    command.query,
+                    command.parameters,
+                    queryRunner,
+                )
+            }
+        })
+
+        client.on("commandFailed", (event) => {
+            const command = commands.get(event.requestId)
+            commands.delete(event.requestId)
+            if (!command) return
+
+            logger.logQueryError(
+                event.failure,
+                command.query,
+                command.parameters,
+                queryRunner,
+            )
+        })
+        client.on("close", () => commands.clear())
     }
 
     /**

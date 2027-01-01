@@ -50,7 +50,7 @@ npm install mongodb
 
 - `minPoolSize` - The minimum number of connections in the connection pool.
 
-- `monitorCommands` - Enable command monitoring for this client.
+- `monitorCommands` - Enable command monitoring for this client. TypeORM enables this automatically when logging, slow-query logging, or a custom logger requires it.
 
 - `noDelay` - TCP Connection no delay.
 
