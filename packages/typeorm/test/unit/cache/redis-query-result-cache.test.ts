@@ -123,6 +123,76 @@ describe("RedisQueryResultCache", () => {
 
             expect(flushdb.calledOnce).to.be.true
         })
+
+        it("flushes every master of a cluster after refreshing the nodes", async () => {
+            loadStub.returns({})
+            const cache = new RedisQueryResultCache(
+                mockDataSource as DataSource,
+                "ioredis/cluster",
+            )
+            const masters = [1, 2, 3].map(() => ({
+                flushdb: sandbox.stub().resolves(),
+            }))
+            let knownMasters = masters.slice(0, 1)
+            let ready = false
+            const client = {
+                cluster: sandbox.stub().callsFake(async () => {
+                    await Promise.resolve()
+                    ready = true
+                }),
+                refreshSlotsCache: (callback: (error?: Error) => void) => {
+                    if (!ready) return callback(new Error("not ready"))
+                    setImmediate(() => {
+                        knownMasters = masters
+                        callback()
+                    })
+                },
+                nodes: () => knownMasters,
+            }
+            ;(cache as any).client = client
+
+            await cache.clear()
+
+            for (const master of masters) {
+                expect(master.flushdb.calledOnce).to.be.true
+            }
+        })
+
+        it("rejects if the nodes of a cluster cannot be refreshed", async () => {
+            loadStub.returns({})
+            const cache = new RedisQueryResultCache(
+                mockDataSource as DataSource,
+                "ioredis/cluster",
+            )
+            const flushdb = sandbox.stub().resolves()
+            ;(cache as any).client = {
+                cluster: sandbox.stub().resolves(),
+                refreshSlotsCache: (callback: (error?: Error) => void) =>
+                    callback(new Error("refresh failed")),
+                nodes: () => [{ flushdb }],
+            }
+
+            await expect(cache.clear()).to.be.rejectedWith("refresh failed")
+            expect(flushdb.called).to.be.false
+        })
+
+        it("rejects if a cluster has no known masters", async () => {
+            loadStub.returns({})
+            const cache = new RedisQueryResultCache(
+                mockDataSource as DataSource,
+                "ioredis/cluster",
+            )
+            ;(cache as any).client = {
+                cluster: sandbox.stub().resolves(),
+                refreshSlotsCache: (callback: (error?: Error) => void) =>
+                    callback(),
+                nodes: () => [],
+            }
+
+            await expect(cache.clear()).to.be.rejectedWith(
+                "no master nodes were found",
+            )
+        })
     })
 
     describe("remove", () => {
@@ -138,6 +208,20 @@ describe("RedisQueryResultCache", () => {
             await cache.remove(["a", "b"])
 
             expect(del.calledOnceWithExactly(["a", "b"])).to.be.true
+        })
+
+        it("deletes the identifiers one by one in a cluster", async () => {
+            loadStub.returns({})
+            const cache = new RedisQueryResultCache(
+                mockDataSource as DataSource,
+                "ioredis/cluster",
+            )
+            const del = sandbox.stub().resolves()
+            ;(cache as any).client = { del }
+
+            await cache.remove(["a", "b"])
+
+            expect(del.args).to.deep.equal([["a"], ["b"]])
         })
     })
 

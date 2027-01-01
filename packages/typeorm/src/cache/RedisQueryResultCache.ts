@@ -183,6 +183,23 @@ export class RedisQueryResultCache implements QueryResultCache {
     async clear(queryRunner?: QueryRunner): Promise<void> {
         if (this.isNodeRedisClient()) {
             await this.client.flushDb()
+        } else if (this.clientType === "ioredis/cluster") {
+            // FLUSHDB only clears the node it is sent to. CLUSTER INFO waits
+            // until the client is ready. The refresh adds masters back whose
+            // connection was closed.
+            await this.client.cluster("INFO")
+            await new Promise<void>((resolve, reject) => {
+                this.client.refreshSlotsCache((error?: Error | null) =>
+                    error ? reject(error) : resolve(),
+                )
+            })
+            const masters = this.client.nodes("master")
+            if (masters.length === 0) {
+                throw new TypeORMError(
+                    "Cannot clear the cache because no master nodes were found in the Redis cluster.",
+                )
+            }
+            await Promise.all(masters.map((node: any) => node.flushdb()))
         } else {
             await this.client.flushdb()
         }
@@ -198,7 +215,14 @@ export class RedisQueryResultCache implements QueryResultCache {
         identifiers: string[],
         queryRunner?: QueryRunner,
     ): Promise<void> {
-        await this.client.del(identifiers)
+        if (this.clientType === "ioredis/cluster") {
+            // A single DEL fails if the keys belong to different hash slots
+            await Promise.all(
+                identifiers.map((identifier) => this.client.del(identifier)),
+            )
+        } else {
+            await this.client.del(identifiers)
+        }
     }
 
     // -------------------------------------------------------------------------
