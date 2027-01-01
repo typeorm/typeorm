@@ -509,48 +509,77 @@ export class OrmUtils {
             if (!(x instanceof Map) || !(y instanceof Map)) return false
             if (x.size !== y.size) return false
 
-            const unmatchedEntries = [...y.entries()]
+            // Primitive keys can only match the same key on the other
+            // side, so look them up directly instead of scanning every
+            // remaining entry. Only object keys need the pairing search.
+            const unmatchedEntries = new Map(y)
+            const deepEntries: [any, any][] = []
             for (const [key, value] of x.entries()) {
-                const matchIndex = unmatchedEntries.findIndex(
-                    ([otherKey, otherValue]: [any, any]) =>
-                        OrmUtils.compare2Objects(
-                            [...leftChain, x],
-                            [...rightChain, y],
-                            key,
-                            otherKey,
-                        ) &&
-                        OrmUtils.compare2Objects(
-                            [...leftChain, x],
-                            [...rightChain, y],
-                            value,
-                            otherValue,
-                        ),
+                if (!OrmUtils.isPrimitiveValue(key)) {
+                    deepEntries.push([key, value])
+                    continue
+                }
+                if (!unmatchedEntries.has(key)) return false
+                if (
+                    !OrmUtils.compare2Objects(
+                        [...leftChain, x],
+                        [...rightChain, y],
+                        value,
+                        unmatchedEntries.get(key),
+                    )
                 )
-                if (matchIndex === -1) return false
-                unmatchedEntries.splice(matchIndex, 1)
+                    return false
+                unmatchedEntries.delete(key)
             }
-            return true
+
+            return OrmUtils.hasCompletePairing(
+                deepEntries,
+                [...unmatchedEntries.entries()],
+                ([key, value], [otherKey, otherValue]) =>
+                    OrmUtils.compare2Objects(
+                        [...leftChain, x],
+                        [...rightChain, y],
+                        key,
+                        otherKey,
+                    ) &&
+                    OrmUtils.compare2Objects(
+                        [...leftChain, x],
+                        [...rightChain, y],
+                        value,
+                        otherValue,
+                    ),
+            )
         }
 
         if (x instanceof Set || y instanceof Set) {
             if (!(x instanceof Set) || !(y instanceof Set)) return false
             if (x.size !== y.size) return false
 
-            const unmatchedValues = [...y.values()]
+            // Same fast path as for Map keys: primitive values match by
+            // membership, so a large primitive Set stays linear instead
+            // of scanning the remaining values for every element.
+            const unmatchedValues = new Set(y)
+            const deepValues: any[] = []
             for (const value of x.values()) {
-                const matchIndex = unmatchedValues.findIndex(
-                    (otherValue: any) =>
-                        OrmUtils.compare2Objects(
-                            [...leftChain, x],
-                            [...rightChain, y],
-                            value,
-                            otherValue,
-                        ),
-                )
-                if (matchIndex === -1) return false
-                unmatchedValues.splice(matchIndex, 1)
+                if (!OrmUtils.isPrimitiveValue(value)) {
+                    deepValues.push(value)
+                    continue
+                }
+                if (!unmatchedValues.has(value)) return false
+                unmatchedValues.delete(value)
             }
-            return true
+
+            return OrmUtils.hasCompletePairing(
+                deepValues,
+                [...unmatchedValues.values()],
+                (value, otherValue) =>
+                    OrmUtils.compare2Objects(
+                        [...leftChain, x],
+                        [...rightChain, y],
+                        value,
+                        otherValue,
+                    ),
+            )
         }
 
         const iterableX = x
@@ -603,6 +632,72 @@ export class OrmUtils {
         }
 
         return true
+    }
+
+    private static isPrimitiveValue(value: any): boolean {
+        return (
+            value === null ||
+            (typeof value !== "object" && typeof value !== "function")
+        )
+    }
+
+    // Finds a one-to-one pairing between two lists. Taking the first
+    // match for each item is not enough: an item can match several
+    // candidates (for example through a custom equals method that is
+    // not transitive), and only one choice may leave a complete
+    // pairing for the remaining items.
+    private static hasCompletePairing<T>(
+        leftItems: T[],
+        rightItems: T[],
+        matches: (leftItem: T, rightItem: T) => boolean,
+    ): boolean {
+        if (leftItems.length !== rightItems.length) return false
+
+        // Fast path: if taking the first match for each item already
+        // pairs everything, there is no need to search further. This
+        // keeps the common case at one scan per item.
+        const usedRightIndexes = new Array(rightItems.length).fill(false)
+        const greedyPaired = leftItems.every((leftItem) => {
+            const rightIndex = rightItems.findIndex(
+                (rightItem, index) =>
+                    !usedRightIndexes[index] && matches(leftItem, rightItem),
+            )
+            if (rightIndex === -1) return false
+            usedRightIndexes[rightIndex] = true
+            return true
+        })
+        if (greedyPaired) return true
+
+        const candidates: number[][] = []
+        for (const leftItem of leftItems) {
+            const candidateIndexes: number[] = []
+            rightItems.forEach((rightItem, rightIndex) => {
+                if (matches(leftItem, rightItem))
+                    candidateIndexes.push(rightIndex)
+            })
+            if (candidateIndexes.length === 0) return false
+            candidates.push(candidateIndexes)
+        }
+
+        const pairedLeftIndex = new Array(rightItems.length).fill(-1)
+        const pair = (leftIndex: number, seen: boolean[]): boolean => {
+            for (const rightIndex of candidates[leftIndex]) {
+                if (seen[rightIndex]) continue
+                seen[rightIndex] = true
+                if (
+                    pairedLeftIndex[rightIndex] === -1 ||
+                    pair(pairedLeftIndex[rightIndex], seen)
+                ) {
+                    pairedLeftIndex[rightIndex] = leftIndex
+                    return true
+                }
+            }
+            return false
+        }
+
+        return leftItems.every((_, leftIndex) =>
+            pair(leftIndex, new Array(rightItems.length).fill(false)),
+        )
     }
 
     // Checks if it's an object made by Object.create(null), {} or new Object()

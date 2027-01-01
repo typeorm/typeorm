@@ -353,6 +353,74 @@ describe(`OrmUtils`, () => {
             ).to.equal(false)
         })
 
+        it("should compare large primitive Sets and Maps in any order", () => {
+            const size = 5000
+            const values = Array.from({ length: size }, (_, index) => index)
+            const reversed = [...values].reverse()
+
+            expect(
+                OrmUtils.deepCompare(new Set(values), new Set(reversed)),
+            ).to.equal(true)
+            expect(
+                OrmUtils.deepCompare(
+                    new Map(
+                        values.map(
+                            (value): [number, number] => [value, value * 2],
+                        ),
+                    ),
+                    new Map(
+                        reversed.map(
+                            (value): [number, number] => [value, value * 2],
+                        ),
+                    ),
+                ),
+            ).to.equal(true)
+            expect(
+                OrmUtils.deepCompare(
+                    new Set(values),
+                    new Set([...reversed.slice(1), size]),
+                ),
+            ).to.equal(false)
+        })
+
+        it("should find a complete pairing when equals is not transitive", () => {
+            // Each value also matches its neighbours, so taking the
+            // first match (1 -> 2) would leave 3 without a partner.
+            // The complete pairing is 1 -> 1 and 3 -> 2.
+            class NearValue {
+                constructor(readonly value: number) {}
+
+                equals(other: NearValue) {
+                    return Math.abs(this.value - other.value) <= 1
+                }
+            }
+
+            expect(
+                OrmUtils.deepCompare(
+                    new Set([new NearValue(1), new NearValue(3)]),
+                    new Set([new NearValue(2), new NearValue(1)]),
+                ),
+            ).to.equal(true)
+            expect(
+                OrmUtils.deepCompare(
+                    new Map([
+                        [new NearValue(1), "same"],
+                        [new NearValue(3), "same"],
+                    ]),
+                    new Map([
+                        [new NearValue(2), "same"],
+                        [new NearValue(1), "same"],
+                    ]),
+                ),
+            ).to.equal(true)
+            expect(
+                OrmUtils.deepCompare(
+                    new Set([new NearValue(1), new NearValue(1)]),
+                    new Set([new NearValue(2), new NearValue(5)]),
+                ),
+            ).to.equal(false)
+        })
+
         it("should compare cross-realm Uint8Array values by content", () => {
             const crossRealmArray = runInNewContext("new Uint8Array([1, 2, 3])")
 
