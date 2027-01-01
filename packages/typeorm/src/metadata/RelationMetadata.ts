@@ -415,71 +415,29 @@ export class RelationMetadata {
         getLazyRelationsPromiseValue: boolean = false,
     ): any | undefined {
         if (entity === null || entity === undefined) return undefined
-        // extract column value from embeddeds of entity if column is in embedded
+        // Resolve the embedded object before reading its relation.
         if (this.embeddedMetadata) {
-            // example: post[data][information][counters].id where "data", "information" and "counters" are embeddeds
-            // we need to get value of "id" column from the post real entity object
-
-            // first step - we extract all parent properties of the entity relative to this column, e.g. [data, information, counters]
-            const propertyNames = [...this.embeddedMetadata.parentPropertyNames]
-
-            // next we need to access post[data][information][counters][this.propertyName] to get column value from the counters
-            // this recursive function takes array of generated property names and gets the post[data][information][counters] embed
-            const extractEmbeddedColumnValue = (
-                propertyNames: string[],
-                value: ObjectLiteral,
-            ): any => {
-                const propertyName = propertyNames.shift()
-                if (propertyName) {
-                    if (value[propertyName]) {
-                        return extractEmbeddedColumnValue(
-                            propertyNames,
-                            value[propertyName],
-                        )
-                    }
-                    return undefined
-                }
-                return value
+            for (const propertyName of this.embeddedMetadata
+                .parentPropertyNames) {
+                entity = entity[propertyName]
+                if (entity === null || entity === undefined) return undefined
             }
-
-            // once we get nested embed object we get its column, e.g. post[data][information][counters][this.propertyName]
-            const embeddedObject = extractEmbeddedColumnValue(
-                propertyNames,
-                entity,
-            )
-
-            if (this.isLazy) {
-                if (
-                    embeddedObject["__" + this.propertyName + "__"] !==
-                    undefined
-                )
-                    return embeddedObject["__" + this.propertyName + "__"]
-
-                if (getLazyRelationsPromiseValue === true)
-                    return embeddedObject[this.propertyName]
-
-                return undefined
-            }
-            return embeddedObject
-                ? embeddedObject[
-                      this.isLazy
-                          ? "__" + this.propertyName + "__"
-                          : this.propertyName
-                  ]
-                : undefined
-        } else {
-            // no embeds - no problems. Simply return column name by property name of the entity
-            if (this.isLazy) {
-                if (entity["__" + this.propertyName + "__"] !== undefined)
-                    return entity["__" + this.propertyName + "__"]
-
-                if (getLazyRelationsPromiseValue === true)
-                    return entity[this.propertyName]
-
-                return undefined
-            }
-            return entity[this.propertyName]
         }
+
+        if (this.isLazy) {
+            if (entity["__" + this.propertyName + "__"] !== undefined)
+                return entity["__" + this.propertyName + "__"]
+
+            // Copy explicit values from plain objects without invoking lazy getters.
+            if (getLazyRelationsPromiseValue === true)
+                return Object.getOwnPropertyDescriptor(
+                    entity,
+                    this.propertyName,
+                )?.value
+
+            return undefined
+        }
+        return entity[this.propertyName]
     }
 
     /**

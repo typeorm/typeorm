@@ -11,6 +11,12 @@ import type { SelectQueryBuilder } from "./SelectQueryBuilder"
  * via getters/setters.
  */
 export class RelationLoader {
+    // Share one property wrapper across lazy relations in the same embed.
+    private readonly lazyEmbeddedProperties = new WeakMap<
+        ObjectLiteral,
+        Map<string, Map<RelationMetadata, (entity: ObjectLiteral) => void>>
+    >()
+
     // -------------------------------------------------------------------------
     // Constructor
     // -------------------------------------------------------------------------
@@ -138,7 +144,7 @@ export class RelationLoader {
         const conditions = joinColumns
             .map((joinColumn) => {
                 return `${joinAliasName}.${
-                    joinColumn.propertyName
+                    joinColumn.propertyPath
                 } = ${mainAlias}.${joinColumn.referencedColumn!.propertyName}`
             })
             .join(" AND ")
@@ -457,13 +463,29 @@ export class RelationLoader {
      * @param relation
      * @param entity
      * @param queryRunner
+     * @param relationOwner Root entity containing the relation when it is embedded.
      */
     enableLazyLoad(
         relation: RelationMetadata,
         entity: ObjectLiteral,
         queryRunner?: QueryRunner,
+        relationOwner?: ObjectLiteral,
     ) {
+        if (relation.embeddedMetadata && !relationOwner) {
+            this.enableLazyLoadOnEmbedded(
+                relation,
+                entity,
+                relation.embeddedMetadata.parentPropertyNames,
+                queryRunner,
+            )
+            return
+        }
+
         const relationLoader = this
+        const initialValue = Object.getOwnPropertyDescriptor(
+            entity,
+            relation.propertyName,
+        )?.value
         const dataIndex = "__" + relation.propertyName + "__" // in what property of the entity loaded data will be stored
         const promiseIndex = "__promise_" + relation.propertyName + "__" // in what property of the entity loading promise will be stored
         const resolveIndex = "__has_" + relation.propertyName + "__" // indicates if relation data already was loaded or not, we need this flag if loaded data is empty
@@ -504,7 +526,7 @@ export class RelationLoader {
 
                 // nothing is loaded yet, load relation data and save it in the model once they are loaded
                 const loader = relationLoader
-                    .load(relation, this, queryRunner)
+                    .load(relation, relationOwner ?? this, queryRunner)
                     .then((result) =>
                         relation.isOneToOne || relation.isManyToOne
                             ? result.length === 0
@@ -527,5 +549,106 @@ export class RelationLoader {
             configurable: true,
             enumerable: false,
         })
+
+        if (initialValue !== undefined)
+            entity[relation.propertyName] = initialValue
+    }
+
+    /**
+     * Binds lazy relations when an embedded value is attached, without creating
+     * missing embedded objects or running their constructors.
+     *
+     * @param relation
+     * @param entity
+     * @param propertyNames
+     * @param queryRunner
+     * @param relationOwner
+     */
+    private enableLazyLoadOnEmbedded(
+        relation: RelationMetadata,
+        entity: ObjectLiteral,
+        propertyNames: string[],
+        queryRunner?: QueryRunner,
+        relationOwner?: ObjectLiteral,
+    ): void {
+        const propertyName = propertyNames[0]
+        let properties = this.lazyEmbeddedProperties.get(entity)
+        if (!properties) {
+            properties = new Map()
+            this.lazyEmbeddedProperties.set(entity, properties)
+        }
+
+        let bindings = properties.get(propertyName)
+        if (!bindings) {
+            bindings = new Map()
+            properties.set(propertyName, bindings)
+            const callbacks = bindings
+            const descriptor = Object.getOwnPropertyDescriptor(
+                entity,
+                propertyName,
+            )
+            let value = entity[propertyName]
+
+            Object.defineProperty(entity, propertyName, {
+                get:
+                    descriptor?.get ??
+                    function () {
+                        return value
+                    },
+                set: function (embeddedValue: any) {
+                    if (this === entity) {
+                        if (descriptor?.set) {
+                            descriptor.set.call(this, embeddedValue)
+                        } else {
+                            value = embeddedValue
+                        }
+                        Object.defineProperty(this, propertyName, {
+                            enumerable: true,
+                        })
+                    } else {
+                        // An inherited setter must store each instance's value separately.
+                        Object.defineProperty(this, propertyName, {
+                            value: embeddedValue,
+                            configurable: true,
+                            enumerable: true,
+                            writable: true,
+                        })
+                    }
+                    for (const bind of callbacks.values()) bind(this)
+                },
+                configurable: true,
+                enumerable: descriptor?.enumerable ?? false,
+            })
+        }
+
+        bindings.set(relation, (instance) => {
+            this.enableLazyLoadOnEmbedded(
+                relation,
+                instance,
+                propertyNames,
+                queryRunner,
+                relationOwner,
+            )
+        })
+
+        const embedded = entity[propertyName]
+        if (embedded === null || typeof embedded !== "object") return
+
+        if (propertyNames.length === 1) {
+            this.enableLazyLoad(
+                relation,
+                embedded,
+                queryRunner,
+                relationOwner ?? entity,
+            )
+        } else {
+            this.enableLazyLoadOnEmbedded(
+                relation,
+                embedded,
+                propertyNames.slice(1),
+                queryRunner,
+                relationOwner ?? entity,
+            )
+        }
     }
 }
