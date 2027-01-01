@@ -84,4 +84,29 @@ describe("tree-tables > materialized-path > embedded primary column", () => {
                 expect(ancestorsTree).to.be.eql(expectedAncestorsTree)
             }),
         ))
+
+    it("should not change another root when the id of the moved root contains a wildcard", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const repository = dataSource.getTreeRepository(Category)
+
+                const target = await repository.save(new Category("target"))
+                const moved = await repository.save(new Category("a_b"))
+                const other = await repository.save(new Category("axb"))
+                await repository.save(new Category("child", other))
+
+                moved.parent = target
+                await repository.save(moved)
+                other.parent = target
+                await repository.save(other)
+
+                const descendants = await repository.findDescendants(target)
+                expect(descendants.map(({ id }) => id.slug)).to.have.members([
+                    "target",
+                    "a_b",
+                    "axb",
+                    "child",
+                ])
+            }),
+        ))
 })

@@ -128,16 +128,16 @@ export class MaterializedPathSubjectExecutor {
         const dottedPath = DriverUtils.isSQLiteFamily(driver)
             ? `'.' || ${pathColumn}`
             : `CONCAT('.', ${pathColumn})`
+        const newPath = `REPLACE(${dottedPath}, '.${oldParentPath}${entityPath}.', '${newParentPath}${entityPath}.')`
         await this.queryRunner.manager
             .createQueryBuilder()
             .update(subject.metadata.target)
-            .set({
-                [propertyPath]: () =>
-                    `REPLACE(${dottedPath}, '.${oldParentPath}${entityPath}.', '${newParentPath}${entityPath}.')`,
-            } as any)
+            .set({ [propertyPath]: () => newPath } as any)
             .where(`${propertyPath} LIKE :path`, {
                 path: `${oldParentPath}${entityPath}.%`,
             })
+            // LIKE also selects "axb." for "a_b.", REPLACE does not change it
+            .andWhere(`${newPath} <> ${dottedPath}`)
             .execute()
     }
 
