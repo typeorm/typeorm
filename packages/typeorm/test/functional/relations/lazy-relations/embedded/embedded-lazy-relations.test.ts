@@ -15,12 +15,13 @@ import { Profile } from "./entity/Profile"
 
 describe("relations > lazy relations > embedded", () => {
     let dataSources: DataSource[]
-    before(async () => {
+    before(async function () {
         dataSources = await createTestingConnections({
             entities: [Post, Profile, NestedPost],
             schemaCreate: true,
             dropSchema: true,
         })
+        if (dataSources.length === 0) this.skip()
     })
     beforeEach(() => reloadTestingDatabases(dataSources))
     afterEach(() => sinon.restore())
