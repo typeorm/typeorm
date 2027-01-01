@@ -3770,92 +3770,80 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
     ): [string, OrderByCondition] {
         // if table has a default order then apply it
         const orderBys = this.expressionMap.allOrderBys
-        const selectString = Object.keys(orderBys)
-            .map((orderCriteria) => {
-                if (orderCriteria.indexOf(".") !== -1) {
-                    const criteriaParts = orderCriteria.split(".")
-                    const aliasName = criteriaParts[0]
-                    const propertyPath = criteriaParts.slice(1).join(".")
-                    const alias = this.expressionMap.findAliasByName(aliasName)
-                    const column =
-                        alias.metadata.findColumnWithPropertyPath(
-                            propertyPath,
-                        ) ??
-                        alias.metadata.findColumnWithDatabaseName(propertyPath)
-                    const databaseName = column
-                        ? column.databaseName
-                        : propertyPath
-                    return (
-                        this.escape(parentAlias) +
-                        "." +
-                        this.escape(
-                            DriverUtils.buildAlias(
-                                this.dataSource.driver,
-                                undefined,
-                                aliasName,
-                                databaseName,
-                            ),
-                        )
-                    )
-                } else {
-                    if (
-                        this.expressionMap.selects.find(
-                            (select) =>
-                                select.selection === orderCriteria ||
-                                select.aliasName === orderCriteria,
-                        )
-                    )
-                        return (
-                            this.escape(parentAlias) +
-                            "." +
-                            this.escape(orderCriteria)
-                        )
 
-                    return ""
-                }
-            })
-            .join(", ")
+        // Resolve an order-by criteria to the column it has in the
+        // pagination subquery result, or undefined when it cannot be
+        // resolved to such a column (e.g. a raw expression).
+        const resolveOrderCriteria = (
+            orderCriteria: string,
+        ): string | undefined => {
+            // an explicitly selected expression/column is available in
+            // the subquery result under its select alias
+            const select = this.expressionMap.selects.find(
+                (select) =>
+                    select.selection === orderCriteria ||
+                    select.aliasName === orderCriteria,
+            )
+            if (select?.aliasName)
+                return (
+                    this.escape(parentAlias) +
+                    "." +
+                    this.escape(select.aliasName)
+                )
 
-        const orderByObject: OrderByCondition = {}
-        Object.keys(orderBys).forEach((orderCriteria) => {
             if (orderCriteria.indexOf(".") !== -1) {
                 const criteriaParts = orderCriteria.split(".")
                 const aliasName = criteriaParts[0]
                 const propertyPath = criteriaParts.slice(1).join(".")
-                const alias = this.expressionMap.findAliasByName(aliasName)
-                const column =
-                    alias.metadata.findColumnWithPropertyPath(propertyPath) ??
-                    alias.metadata.findColumnWithDatabaseName(propertyPath)
-                const databaseName = column ? column.databaseName : propertyPath
-                orderByObject[
+                const alias = this.expressionMap.aliases.find(
+                    (alias) => alias.name === aliasName,
+                )
+                if (!alias) return undefined
+
+                // aliases for raw tables and subqueries have no entity
+                // metadata; their columns keep the name used in the
+                // order-by criteria
+                const column = alias.hasMetadata
+                    ? (alias.metadata.findColumnWithPropertyPath(
+                          propertyPath,
+                      ) ??
+                      alias.metadata.findColumnWithDatabaseName(propertyPath))
+                    : undefined
+                const databaseName = column
+                    ? column.databaseName
+                    : propertyPath
+                return (
                     this.escape(parentAlias) +
-                        "." +
-                        this.escape(
-                            DriverUtils.buildAlias(
-                                this.dataSource.driver,
-                                undefined,
-                                aliasName,
-                                databaseName,
-                            ),
-                        )
-                ] = orderBys[orderCriteria]
-            } else {
-                if (
-                    this.expressionMap.selects.find(
-                        (select) =>
-                            select.selection === orderCriteria ||
-                            select.aliasName === orderCriteria,
+                    "." +
+                    this.escape(
+                        DriverUtils.buildAlias(
+                            this.dataSource.driver,
+                            undefined,
+                            aliasName,
+                            databaseName,
+                        ),
                     )
-                ) {
-                    orderByObject[
-                        this.escape(parentAlias) +
-                            "." +
-                            this.escape(orderCriteria)
-                    ] = orderBys[orderCriteria]
-                } else {
-                    orderByObject[orderCriteria] = orderBys[orderCriteria]
-                }
+                )
             }
+
+            if (select)
+                return (
+                    this.escape(parentAlias) + "." + this.escape(orderCriteria)
+                )
+
+            return undefined
+        }
+
+        const selectString = Object.keys(orderBys)
+            .map((orderCriteria) => resolveOrderCriteria(orderCriteria))
+            .filter((selection) => selection !== undefined)
+            .join(", ")
+
+        const orderByObject: OrderByCondition = {}
+        Object.keys(orderBys).forEach((orderCriteria) => {
+            orderByObject[
+                resolveOrderCriteria(orderCriteria) ?? orderCriteria
+            ] = orderBys[orderCriteria]
         })
 
         return [selectString, orderByObject]
