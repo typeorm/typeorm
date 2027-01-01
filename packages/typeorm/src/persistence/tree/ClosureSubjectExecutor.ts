@@ -54,11 +54,11 @@ export class ClosureSubjectExecutor {
         let parent = subject.metadata.treeParentRelation!.getEntityValue(
             subject.entity!,
         ) // if entity was attached via parent
-        if (!parent && subject.parentSubject?.entity)
+        if (!parent && subject.treeParentSubject?.entity)
             // if entity was attached via children
             parent =
-                subject.parentSubject.insertedValueSet ??
-                subject.parentSubject.entity
+                subject.treeParentSubject.insertedValueSet ??
+                subject.treeParentSubject.entity
 
         if (parent) {
             const escape = (alias: string) =>
@@ -141,9 +141,9 @@ export class ClosureSubjectExecutor {
         let parent = subject.metadata.treeParentRelation!.getEntityValue(
             subject.entity!,
         ) // if entity was attached via parent
-        if (!parent && subject.parentSubject?.entity)
+        if (!parent && subject.treeParentSubject?.entity)
             // if entity was attached via children
-            parent = subject.parentSubject.entity
+            parent = subject.treeParentSubject.entity
 
         let entity = subject.databaseEntity // if entity was attached via parent
         if (!entity && parent)

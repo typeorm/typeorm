@@ -29,11 +29,11 @@ export class MaterializedPathSubjectExecutor {
         let parent = subject.metadata.treeParentRelation!.getEntityValue(
             subject.entity!,
         ) // if entity was attached via parent
-        if (!parent && subject.parentSubject?.entity)
+        if (!parent && subject.treeParentSubject?.entity)
             // if entity was attached via children
             parent =
-                subject.parentSubject.insertedValueSet ??
-                subject.parentSubject.entity
+                subject.treeParentSubject.insertedValueSet ??
+                subject.treeParentSubject.entity
 
         const parentId = subject.metadata.getEntityIdMap(parent)
 
@@ -70,9 +70,9 @@ export class MaterializedPathSubjectExecutor {
         let newParent = subject.metadata.treeParentRelation!.getEntityValue(
             subject.entity!,
         ) // if entity was attached via parent
-        if (!newParent && subject.parentSubject?.entity)
+        if (!newParent && subject.treeParentSubject?.entity)
             // if entity was attached via children
-            newParent = subject.parentSubject.entity
+            newParent = subject.treeParentSubject.entity
 
         let entity = subject.databaseEntity // if entity was attached via parent
         if (!entity && newParent)
