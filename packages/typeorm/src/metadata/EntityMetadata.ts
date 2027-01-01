@@ -589,19 +589,10 @@ export class EntityMetadata {
         }
 
         this.lazyRelations.forEach((relation) => {
-            let relationTarget = ret
-            if (relation.embeddedMetadata) {
-                for (const embedded of relation.embeddedMetadata
-                    .embeddedMetadataTree) {
-                    relationTarget[embedded.propertyName] ??= embedded.create()
-                    relationTarget = relationTarget[embedded.propertyName]
-                }
-            }
             this.dataSource.relationLoader.enableLazyLoad(
                 relation,
-                relationTarget,
-                queryRunner,
                 ret,
+                queryRunner,
             )
         })
         return ret

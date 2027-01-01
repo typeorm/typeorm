@@ -401,14 +401,9 @@ export class EntityMetadataBuilder {
                 entityMetadata.relations
                     .filter((relation) => relation.isLazy)
                     .forEach((relation) => {
-                        const target =
-                            relation.embeddedMetadata?.type ??
-                            entityMetadata.target
-                        if (typeof target !== "function") return
-
                         this.dataSource.relationLoader.enableLazyLoad(
                             relation,
-                            target.prototype,
+                            (entityMetadata.target as Function).prototype,
                         )
                     })
             })

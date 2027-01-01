@@ -26,6 +26,81 @@ describe("relations > lazy relations > embedded", () => {
     afterEach(() => sinon.restore())
     after(() => closeTestingConnections(dataSources))
 
+    for (const nested of [false, true]) {
+        it(`should bind a manually attached ${nested ? "nested " : ""}embed to its root entity`, async () => {
+            // Manually constructed entities use the last initialized data source's prototype.
+            const dataSource = dataSources[dataSources.length - 1]
+            const profile = Object.assign(new Profile(), {
+                id: 42,
+                about: "Manually loaded profile",
+            })
+            const load = sinon
+                .stub(dataSource.relationLoader, "load")
+                .resolves([profile])
+            const author = new Author()
+            let post: Post | NestedPost
+            if (nested) {
+                post = new NestedPost()
+                post.editorial = new Editorial()
+                post.editorial.author = author
+            } else {
+                post = new Post()
+                post.author = author
+            }
+            post.id = 123
+
+            expect(await author.profile).to.equal(profile)
+            expect(load.calledOnce).to.be.true
+            expect(load.firstCall.args[1]).to.equal(post)
+        })
+    }
+
+    it("should not construct an omitted embed during create", () => {
+        for (const dataSource of dataSources) {
+            const post = dataSource.manager.create(Post, {
+                title: "Partial post",
+            })
+
+            expect(post.author).to.be.undefined
+        }
+    })
+
+    it("should leave an unselected embed undefined", async () => {
+        for (const dataSource of dataSources) {
+            const post = await dataSource.manager.save(Post, {
+                title: "Original title",
+                author: { name: "Original author" },
+            })
+            const partial = await dataSource.manager.findOneOrFail(Post, {
+                where: { id: post.id },
+                select: { id: true, title: true },
+            })
+
+            expect(partial.author).to.be.undefined
+        }
+    })
+
+    it("should preserve omitted embedded columns in a partial save", async () => {
+        for (const dataSource of dataSources) {
+            const post = await dataSource.manager.save(Post, {
+                title: "Original title",
+                author: { name: "Original author" },
+            })
+            const partial = dataSource.manager.create(Post, {
+                id: post.id,
+                title: "Updated title",
+            })
+
+            await dataSource.manager.save(partial)
+
+            const loaded = await dataSource.manager.findOneByOrFail(Post, {
+                id: post.id,
+            })
+            expect(loaded.title).to.equal("Updated title")
+            expect(loaded.author.name).to.equal("Original author")
+        }
+    })
+
     it("should persist a promise assigned to an embedded lazy relation", async () => {
         for (const dataSource of dataSources) {
             const profile = await dataSource.manager.save(Profile, {
@@ -43,6 +118,47 @@ describe("relations > lazy relations > embedded", () => {
                 id: post.id,
             })
             expect(await loaded.author.profile).to.deep.equal(profile)
+        }
+    })
+
+    it("should preserve a relation assigned before attaching its embed", async () => {
+        for (const dataSource of dataSources) {
+            const profile = await dataSource.manager.save(Profile, {
+                about: "Assigned before attachment",
+            })
+            const author = new Author()
+            author.profile = Promise.resolve(profile)
+            const post = dataSource.manager.create(Post, { title: "Post" })
+            post.author = author
+
+            await dataSource.manager.save(post)
+
+            const loaded = await dataSource.manager.findOneByOrFail(Post, {
+                id: post.id,
+            })
+            expect(await loaded.author.profile).to.deep.equal(profile)
+        }
+    })
+
+    it("should bind all lazy relations after replacing an embed", async () => {
+        for (const dataSource of dataSources) {
+            const [profile, backup] = await dataSource.manager.save(Profile, [
+                { about: "Primary profile" },
+                { about: "Backup profile" },
+            ])
+            const post = dataSource.manager.create(Post, { title: "Post" })
+            post.author = new Author()
+            post.author = new Author()
+            post.author.profile = Promise.resolve(profile)
+            post.author.backupProfile = Promise.resolve(backup)
+
+            await dataSource.manager.save(post)
+
+            const loaded = await dataSource.manager.findOneByOrFail(Post, {
+                id: post.id,
+            })
+            expect(await loaded.author.profile).to.deep.equal(profile)
+            expect(await loaded.author.backupProfile).to.deep.equal(backup)
         }
     })
 
@@ -117,6 +233,7 @@ describe("relations > lazy relations > embedded", () => {
                 { about: "First profile" },
                 { about: "Second profile" },
             ])
+            expect(profiles[0].id).not.to.equal(profiles[1].id)
             const posts: NestedPost[] = []
             for (const profile of profiles) {
                 const post = new NestedPost()
