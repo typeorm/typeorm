@@ -3806,9 +3806,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                         .pop()!
                         .replace(/^[`"\[]|[`"\]]$/g, "")
                     return (
-                        this.escape(parentAlias) +
-                        "." +
-                        this.escape(columnName)
+                        this.escape(parentAlias) + "." + this.escape(columnName)
                     )
                 }
             }
@@ -3831,9 +3829,7 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                       ) ??
                       alias.metadata.findColumnWithDatabaseName(propertyPath))
                     : undefined
-                const databaseName = column
-                    ? column.databaseName
-                    : propertyPath
+                const databaseName = column ? column.databaseName : propertyPath
                 return (
                     this.escape(parentAlias) +
                     "." +
