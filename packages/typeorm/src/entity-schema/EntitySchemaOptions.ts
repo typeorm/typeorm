@@ -17,7 +17,7 @@ import type { EntitySchemaUniqueOptions } from "./EntitySchemaUniqueOptions"
 /**
  * Interface for entity metadata mappings stored inside "schemas" instead of models decorated by decorators.
  */
-export class EntitySchemaOptions<T> {
+export interface EntitySchemaOptions<T> {
     /**
      * Target bind to this entity schema. Optional.
      */
@@ -137,4 +137,13 @@ export class EntitySchemaOptions<T> {
     discriminatorValue?: string
 
     trees?: Omit<TreeMetadataArgs, "target">[]
+}
+
+// Keep the public constructor for callers that instantiate their options.
+export const EntitySchemaOptions: {
+    new <T>(): EntitySchemaOptions<T>
+    readonly prototype: EntitySchemaOptions<Record<PropertyKey, unknown>>
+} = class<T> {
+    declare name: string
+    declare columns: EntitySchemaOptions<T>["columns"]
 }
