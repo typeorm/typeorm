@@ -186,9 +186,19 @@ export interface MongoDataSourceOptions extends BaseDataSourceOptions {
     readonly replicaSet?: string
 
     /**
+     * Enable retryable reads.
+     */
+    readonly retryReads?: boolean
+
+    /**
      * Enable retryable writes.
      */
     readonly retryWrites?: boolean
+
+    /**
+     * Instruct the driver it is connecting to a load balancer fronting a mongos like service.
+     */
+    readonly loadBalanced?: boolean
 
     /**
      * serialize the javascript functions
@@ -206,9 +216,24 @@ export interface MongoDataSourceOptions extends BaseDataSourceOptions {
     readonly tls?: boolean
 
     /**
+     * A boolean to enable or disable TLS/SSL for the connection. (The ssl option is equivalent to the tls option.)
+     */
+    readonly ssl?: boolean
+
+    /**
      * Bypasses validation of the certificates presented by the mongod/mongos instance
      */
     readonly tlsAllowInvalidCertificates?: boolean
+
+    /**
+     * Disables hostname validation of the certificate presented by the mongod/mongos instance.
+     */
+    readonly tlsAllowInvalidHostnames?: boolean
+
+    /**
+     * Disables various certificate validations.
+     */
+    readonly tlsInsecure?: boolean
 
     /**
      * Specifies the location of a local .pem file that contains the root certificate chain from the Certificate Authority.
