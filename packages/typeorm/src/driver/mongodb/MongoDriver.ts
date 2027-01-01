@@ -15,6 +15,7 @@ import type { View } from "../../schema-builder/view/View"
 import { ApplyValueTransformers } from "../../util/ApplyValueTransformers"
 import { InstanceChecker } from "../../util/InstanceChecker"
 import { ObjectUtils } from "../../util/ObjectUtils"
+import { DateUtils } from "../../util/DateUtils"
 import type { Driver } from "../Driver"
 import { DriverUtils } from "../DriverUtils"
 import type { ColumnType } from "../types/ColumnTypes"
@@ -26,6 +27,7 @@ import type { IsolationLevel } from "../types/IsolationLevel"
 import type { UpsertType } from "../types/UpsertType"
 import type { MongoDataSourceOptions } from "./MongoDataSourceOptions"
 import { MongoQueryRunner } from "./MongoQueryRunner"
+import type { MongoClient } from "./typings"
 
 /**
  * Organizes communication with MongoDB.
@@ -241,16 +243,22 @@ export class MongoDriver implements Driver {
      */
     async connect(): Promise<void> {
         const options = DriverUtils.buildMongoDBDriverOptions(this.options)
+        const connectionOptions = this.buildConnectionOptions(options)
+        const logCommands = this.isCommandLoggingEnabled()
+        if (logCommands) connectionOptions.monitorCommands = true
 
-        const client = await this.mongodb.MongoClient.connect(
+        const client: MongoClient = await this.mongodb.MongoClient.connect(
             this.buildConnectionUrl(options),
-            this.buildConnectionOptions(options),
+            connectionOptions,
         )
 
         this.queryRunner = new MongoQueryRunner(this.dataSource, client)
         ObjectUtils.assign(this.queryRunner, {
             manager: this.dataSource.manager,
         })
+
+        if (logCommands || client?.options?.monitorCommands)
+            this.enableCommandLogging(client, this.queryRunner)
     }
 
     afterConnect(): Promise<void> {
@@ -584,6 +592,141 @@ export class MongoDriver implements Driver {
         }
 
         return connectionString
+    }
+
+    /**
+     * Checks whether TypeORM needs MongoDB command events.
+     */
+    private isCommandLoggingEnabled(): boolean {
+        const { logging, logger, maxQueryExecutionTime } = this.options
+        return (
+            logging === true ||
+            logging === "all" ||
+            (Array.isArray(logging) &&
+                (logging.includes("query") || logging.includes("error"))) ||
+            Boolean(maxQueryExecutionTime) ||
+            logger === "debug" ||
+            ObjectUtils.isObject(logger)
+        )
+    }
+
+    /**
+     * Forwards native command events to the configured TypeORM logger.
+     *
+     * @param client
+     * @param queryRunner
+     */
+    private enableCommandLogging(
+        client: MongoClient,
+        queryRunner: MongoQueryRunner,
+    ): void {
+        const commands = new Map<
+            number,
+            { query: string; parameters: ObjectLiteral; loggingTime: number }
+        >()
+        const reportLoggingError = (error: unknown) => {
+            try {
+                console.warn("TypeORM MongoDB logger failed:", error)
+            } catch {
+                // A failed diagnostic must not change a database command's outcome.
+            }
+        }
+        const log = (callback: () => unknown) => {
+            try {
+                const result = callback()
+                if (
+                    result &&
+                    typeof (result as PromiseLike<unknown>).then === "function"
+                ) {
+                    void Promise.resolve(result).catch(reportLoggingError)
+                }
+            } catch (error) {
+                reportLoggingError(error)
+            }
+        }
+        const complete = (requestId: number, duration: number) => {
+            const command = commands.get(requestId)
+            commands.delete(requestId)
+            if (!command) return
+
+            const executionTime = Math.max(0, duration - command.loggingTime)
+            const maxQueryExecutionTime = this.options.maxQueryExecutionTime
+            if (
+                maxQueryExecutionTime &&
+                executionTime > maxQueryExecutionTime
+            ) {
+                log(() =>
+                    this.dataSource.logger.logQuerySlow(
+                        executionTime,
+                        command.query,
+                        command.parameters,
+                        queryRunner,
+                    ),
+                )
+            }
+            return command
+        }
+
+        client.on("commandStarted", (event) => {
+            if (!this.isCommandLoggingEnabled()) return
+            const started = DateUtils.performanceNow()
+            const command = {
+                query: `${event.databaseName}.${event.commandName}`,
+                parameters: event.command,
+                loggingTime: 0,
+            }
+            commands.set(event.requestId, command)
+            log(() =>
+                this.dataSource.logger.logQuery(
+                    command.query,
+                    command.parameters,
+                    queryRunner,
+                ),
+            )
+            command.loggingTime = Math.max(
+                0,
+                DateUtils.performanceNow() - started,
+            )
+        })
+
+        client.on("commandSucceeded", (event) => {
+            const command = complete(event.requestId, event.duration)
+            if (!command) return
+
+            const reply = event.reply as {
+                writeErrors?: { errmsg: string }[]
+                writeConcernError?: { errmsg: string }
+            }
+            const errors =
+                reply?.writeErrors?.map((error) => error.errmsg) ?? []
+            if (reply?.writeConcernError)
+                errors.push(reply.writeConcernError.errmsg)
+            if (errors.length) {
+                log(() =>
+                    this.dataSource.logger.logQueryError(
+                        errors.join("; "),
+                        command.query,
+                        command.parameters,
+                        queryRunner,
+                    ),
+                )
+            }
+        })
+
+        client.on("commandFailed", (event) => {
+            const command = complete(event.requestId, event.duration)
+            if (!command) return
+
+            log(() =>
+                this.dataSource.logger.logQueryError(
+                    event.failure,
+                    command.query,
+                    command.parameters,
+                    queryRunner,
+                ),
+            )
+        })
+        client.on("close", () => commands.clear())
     }
 
     /**

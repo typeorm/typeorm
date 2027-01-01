@@ -50,7 +50,7 @@ npm install mongodb
 
 - `minPoolSize` - The minimum number of connections in the connection pool.
 
-- `monitorCommands` - Enable command monitoring for this client.
+- `monitorCommands` - Enable command monitoring for this client. TypeORM enables this automatically when logging, slow-query logging, or a custom logger requires it.
 
 - `noDelay` - TCP Connection no delay.
 
@@ -114,6 +114,14 @@ npm install mongodb
 - `writeConcern` - A MongoDB WriteConcern, which describes the level of acknowledgement requested from MongoDB for write operations.
 
 Additional options can be added to the `extra` object and will be passed directly to the client library. See more in `mongodb`'s documentation for [Connection Options](https://mongodb-node.netlify.app/docs/drivers/node/current/connect/connection-options/).
+
+## Logging
+
+MongoDB supports the `logging`, `logger`, and `maxQueryExecutionTime` options. Command monitoring is enabled at connection time for query or error logging, slow-command logging, debug logging, and custom loggers. Empty logging arrays and unrelated levels such as `["schema"]` do not enable command monitoring.
+
+When monitoring is active, logger replacements and filter changes made with `dataSource.setOptions()` take effect without reconnecting. If monitoring was disabled when the connection was created, reconnect with `dataSource.destroy()` and `dataSource.initialize()` after enabling logging. Explicitly requested native `monitorCommands` remains enabled independently of TypeORM's logging filters.
+
+Slow-command durations exclude time spent in TypeORM's query logger and are reported for failed commands too. Logger failures are reported through a best-effort console warning and do not change database operation results.
 
 ## Defining entities and columns
 
