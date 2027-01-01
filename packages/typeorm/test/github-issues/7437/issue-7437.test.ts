@@ -22,9 +22,7 @@ describe("github issues > #7437 MongoDB options never parse in connectionUrl and
             "testdb",
         )
 
-        expect(
-            options.retryWrites ? (options.retryWrites as string) : "",
-        ).to.equal("true")
+        expect(options.retryWrites).to.equal(true)
         expect(options.w ? (options.w as string) : "").to.equal("majority")
     })
 })

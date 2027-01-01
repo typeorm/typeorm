@@ -1,6 +1,7 @@
 import type { Driver } from "./Driver"
 import { hash, shorten } from "../util/StringUtils"
 import { VersionUtils } from "../util/VersionUtils"
+import type { MongoDataSourceOptions } from "./mongodb/MongoDataSourceOptions"
 
 /**
  * Common driver utility functions.
@@ -71,13 +72,7 @@ export class DriverUtils {
                 urlDriverOptions.sid = urlDriverOptions.database
             }
 
-            for (const key of Object.keys(urlDriverOptions)) {
-                if (typeof urlDriverOptions[key] === "undefined") {
-                    delete urlDriverOptions[key]
-                }
-            }
-
-            return Object.assign({}, options, urlDriverOptions)
+            return this.mergeUrlDriverOptions(options, urlDriverOptions)
         }
         return Object.assign({}, options)
     }
@@ -106,13 +101,55 @@ export class DriverUtils {
                 urlDriverOptions.sid = urlDriverOptions.database
             }
 
-            for (const key of Object.keys(urlDriverOptions)) {
-                if (typeof urlDriverOptions[key] === "undefined") {
-                    delete urlDriverOptions[key]
+            const mergedOptions = this.mergeUrlDriverOptions(
+                options,
+                urlDriverOptions,
+            )
+
+            // `type` in the explicit options is the driver name
+            // ("mongodb"), while the parsed url value is the scheme
+            // ("mongodb" or "mongodb+srv"); the scheme must win or
+            // SRV cluster discovery is lost
+            if (urlDriverOptions.type) {
+                mergedOptions.type = urlDriverOptions.type
+            }
+
+            // the url authority is stored as hostReplicaSet when the
+            // url names a replica set, so explicit host/replicaSet
+            // options do not automatically override it
+            if (mergedOptions.hostReplicaSet === "") {
+                delete mergedOptions.hostReplicaSet
+            }
+            if (
+                options.host !== undefined &&
+                options.hostReplicaSet === undefined
+            ) {
+                // an explicit host wins over the url seed list
+                delete mergedOptions.hostReplicaSet
+            } else if (
+                mergedOptions.host === undefined &&
+                urlDriverOptions.hostReplicaSet &&
+                (!mergedOptions.replicaSet || !mergedOptions.hostReplicaSet)
+            ) {
+                // replica set cleared (or seed list cleared) without
+                // an explicit host: fall back to the first url seed
+                // instead of the driver's 127.0.0.1 default
+                const firstSeed = urlDriverOptions.hostReplicaSet.split(",")[0]
+                const seedMatch = firstSeed.match(
+                    /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/,
+                )
+                if (seedMatch) {
+                    mergedOptions.host = seedMatch[1]
+                    if (mergedOptions.port === undefined && seedMatch[2]) {
+                        mergedOptions.port = parseInt(seedMatch[2])
+                    }
+                }
+                if (!mergedOptions.replicaSet) {
+                    delete mergedOptions.hostReplicaSet
                 }
             }
 
-            return Object.assign({}, options, urlDriverOptions)
+            return mergedOptions
         }
         return Object.assign({}, options)
     }
@@ -160,6 +197,40 @@ export class DriverUtils {
     // -------------------------------------------------------------------------
     // Private Static Methods
     // -------------------------------------------------------------------------
+
+    /**
+     * Merges options parsed from a connection url with explicitly given
+     * options. Explicit options take precedence over url parameters, as
+     * documented ("other connection options will override parameters set
+     * from url"), so url values only fill in what was not set explicitly.
+     * `undefined` values are stripped from both sides first: an explicit
+     * `undefined` must not overwrite a value parsed from the url.
+     *
+     * @param options
+     * @param urlDriverOptions
+     */
+    private static mergeUrlDriverOptions<T extends object>(
+        options: T,
+        urlDriverOptions: { [key: string]: any },
+    ): T & { [key: string]: any } {
+        for (const key of Object.keys(urlDriverOptions)) {
+            if (typeof urlDriverOptions[key] === "undefined") {
+                delete urlDriverOptions[key]
+            }
+        }
+
+        const explicitOptions: { [key: string]: any } = {}
+        for (const key of Object.keys(options)) {
+            const value = (options as { [key: string]: any })[key]
+            if (typeof value !== "undefined") {
+                explicitOptions[key] = value
+            }
+        }
+
+        return Object.assign({}, urlDriverOptions, explicitOptions) as T & {
+            [key: string]: any
+        }
+    }
 
     /**
      * Extracts connection data from the connection url.
@@ -227,11 +298,40 @@ export class DriverUtils {
             let optionKey: string
             let optionValue: string
 
+            // MongoDB option names are case-insensitive and values
+            // may be percent-encoded (e.g. `TLS=false`,
+            // `tls=%66alse`); canonicalise known names so the parsed
+            // options match the names the driver forwards
+            const canonicalOptionNames = new Map(
+                this.mongoDBOptionNames.map((name) => [
+                    name.toLowerCase(),
+                    name,
+                ]),
+            )
+
             // create optionsObject for merge with connectionUrl object before return
             optionsList.forEach((optionItem) => {
-                optionKey = optionItem.split("=")[0]
-                optionValue = optionItem.split("=")[1]
-                optionsObject[optionKey] = optionValue
+                const equalsIndex = optionItem.indexOf("=")
+                const rawKey =
+                    equalsIndex === -1
+                        ? optionItem
+                        : optionItem.slice(0, equalsIndex)
+                const rawValue =
+                    equalsIndex === -1
+                        ? undefined
+                        : optionItem.slice(equalsIndex + 1)
+                const decodedKey = this.decodeUrlComponent(rawKey)
+                optionKey =
+                    canonicalOptionNames.get(decodedKey.toLowerCase()) ??
+                    decodedKey
+                optionValue =
+                    rawValue === undefined
+                        ? (undefined as unknown as string)
+                        : this.decodeUrlComponent(rawValue)
+                optionsObject[optionKey] = this.parseMongoDBOptionValue(
+                    optionKey,
+                    optionValue,
+                )
             })
 
             // specific replicaSet value to set options about hostReplicaSet
@@ -264,6 +364,119 @@ export class DriverUtils {
         }
 
         return connectionUrl
+    }
+
+    /**
+     * MongoDB options that are booleans in `MongoDataSourceOptions` (plus
+     * the boolean `MongoClientOptions` accepted in a connection string).
+     * Values parsed from a connection url are strings, so without this
+     * conversion e.g. `tls=false` would stay the truthy string `"false"`.
+     */
+    private static readonly mongoDBBooleanOptions: ReadonlySet<
+        keyof MongoDataSourceOptions
+    > = new Set([
+        "directConnection",
+        "forceServerObjectId",
+        "ignoreUndefined",
+        "loadBalanced",
+        "monitorCommands",
+        "noDelay",
+        "promoteBuffers",
+        "promoteLongs",
+        "promoteValues",
+        "raw",
+        "retryReads",
+        "retryWrites",
+        "serializeFunctions",
+        "ssl",
+        "tls",
+        "tlsAllowInvalidCertificates",
+        "tlsAllowInvalidHostnames",
+        "tlsInsecure",
+    ])
+
+    /**
+     * Known MongoDB option names, used to canonicalise the
+     * case-insensitive names found in a connection url. Typed as
+     * keys of `MongoDataSourceOptions` so a misspelled or renamed
+     * option is a compile error instead of a silent no-op.
+     */
+    private static readonly mongoDBOptionNames: ReadonlyArray<
+        keyof MongoDataSourceOptions
+    > = [
+        "appName",
+        "authMechanism",
+        "authSource",
+        "autoEncryption",
+        "checkServerIdentity",
+        "compressors",
+        "connectTimeoutMS",
+        "database",
+        "directConnection",
+        "driver",
+        "family",
+        "forceServerObjectId",
+        "host",
+        "hostReplicaSet",
+        "ignoreUndefined",
+        "loadBalanced",
+        "localThresholdMS",
+        "maxStalenessSeconds",
+        "minPoolSize",
+        "monitorCommands",
+        "noDelay",
+        "password",
+        "pkFactory",
+        "port",
+        "promoteBuffers",
+        "promoteLongs",
+        "promoteValues",
+        "proxyHost",
+        "proxyPassword",
+        "proxyPort",
+        "proxyUsername",
+        "raw",
+        "readConcern",
+        "readPreference",
+        "readPreferenceTags",
+        "replicaSet",
+        "retryReads",
+        "retryWrites",
+        "serializeFunctions",
+        "socketTimeoutMS",
+        "ssl",
+        "tls",
+        "tlsAllowInvalidCertificates",
+        "tlsAllowInvalidHostnames",
+        "tlsCAFile",
+        "tlsCertificateKeyFile",
+        "tlsCertificateKeyFilePassword",
+        "tlsInsecure",
+        "type",
+        "url",
+        "username",
+        "writeConcern",
+    ]
+
+    private static decodeUrlComponent(value: string): string {
+        try {
+            return decodeURIComponent(value)
+        } catch {
+            return value
+        }
+    }
+
+    private static parseMongoDBOptionValue(
+        key: string,
+        value: string,
+    ): string | boolean {
+        if (
+            this.mongoDBBooleanOptions.has(key as keyof MongoDataSourceOptions)
+        ) {
+            if (value?.toLowerCase() === "true") return true
+            if (value?.toLowerCase() === "false") return false
+        }
+        return value
     }
 
     private static parseCredentials(base: string): {
