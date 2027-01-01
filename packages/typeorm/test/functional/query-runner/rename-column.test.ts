@@ -242,4 +242,95 @@ describe("query runner > rename column", () => {
                 await queryRunner.release()
             }),
         ))
+
+    it("should keep the column order of composite foreign keys and indices", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const queryRunner = dataSource.createQueryRunner()
+                const int = DriverUtils.isSQLiteFamily(dataSource.driver)
+                    ? "integer"
+                    : "int"
+
+                await queryRunner.createTable(
+                    new Table({
+                        name: "author",
+                        columns: [
+                            { name: "companyId", type: int, isPrimary: true },
+                            { name: "id", type: int, isPrimary: true },
+                        ],
+                    }),
+                )
+                await queryRunner.createTable(
+                    new Table({
+                        name: "article",
+                        columns: [
+                            { name: "id", type: int, isPrimary: true },
+                            { name: "companyId", type: int },
+                            { name: "authorId", type: int },
+                            { name: "position", type: int },
+                        ],
+                        foreignKeys: [
+                            {
+                                columnNames: ["companyId", "authorId"],
+                                referencedTableName: "author",
+                                referencedColumnNames: ["companyId", "id"],
+                            },
+                        ],
+                        indices: [{ columnNames: ["companyId", "position"] }],
+                    }),
+                )
+                queryRunner.clearSqlMemory()
+
+                const getReferencedColumns = async () => {
+                    const table = await queryRunner.getTable("article")
+                    const [foreignKey] = table!.foreignKeys
+                    return Object.fromEntries(
+                        foreignKey.columnNames.map((columnName, index) => [
+                            columnName,
+                            foreignKey.referencedColumnNames[index],
+                        ]),
+                    )
+                }
+                // other drivers do not load index columns in key order
+                const isIndexOrderLoaded =
+                    DriverUtils.isSQLiteFamily(dataSource.driver) ||
+                    dataSource.driver.options.type === "sap"
+                const getIndexColumns = async () => {
+                    const table = await queryRunner.getTable("article")
+                    return table!.indices.find((index) =>
+                        index.columnNames.includes("position"),
+                    )!.columnNames
+                }
+
+                await queryRunner.renameColumn(
+                    "article",
+                    "companyId",
+                    "organizationId",
+                )
+
+                expect(await getReferencedColumns()).to.deep.equal({
+                    organizationId: "companyId",
+                    authorId: "id",
+                })
+                if (isIndexOrderLoaded)
+                    expect(await getIndexColumns()).to.deep.equal([
+                        "organizationId",
+                        "position",
+                    ])
+
+                await queryRunner.executeMemoryDownSql()
+
+                expect(await getReferencedColumns()).to.deep.equal({
+                    companyId: "companyId",
+                    authorId: "id",
+                })
+                if (isIndexOrderLoaded)
+                    expect(await getIndexColumns()).to.deep.equal([
+                        "companyId",
+                        "position",
+                    ])
+
+                await queryRunner.release()
+            }),
+        ))
 })
