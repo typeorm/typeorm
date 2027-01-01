@@ -1244,8 +1244,8 @@ export class MysqlQueryRunner extends BaseQueryRunner implements QueryRunner {
                     index.columnNames.splice(
                         index.columnNames.indexOf(oldColumn.name),
                         1,
+                        newColumn.name,
                     )
-                    index.columnNames.push(newColumn.name)
                     const columnNames = index.columnNames
                         .map((column) => `\`${column}\``)
                         .join(", ")
@@ -1308,8 +1308,8 @@ export class MysqlQueryRunner extends BaseQueryRunner implements QueryRunner {
                         foreignKey.columnNames.splice(
                             foreignKey.columnNames.indexOf(oldColumn.name),
                             1,
+                            newColumn.name,
                         )
-                        foreignKey.columnNames.push(newColumn.name)
                         const columnNames = foreignKey.columnNames
                             .map((column) => `\`${column}\``)
                             .join(", ")

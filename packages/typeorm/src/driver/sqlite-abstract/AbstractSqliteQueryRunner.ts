@@ -712,8 +712,8 @@ export abstract class AbstractSqliteQueryRunner
                                 changedColumnSet.oldColumn.name,
                             ),
                             1,
+                            changedColumnSet.newColumn.name,
                         )
-                        unique.columnNames.push(changedColumnSet.newColumn.name)
 
                         // rename Unique only if it has default constraint name
                         if (unique.name === uniqueName) {
@@ -741,8 +741,6 @@ export abstract class AbstractSqliteQueryRunner
                                 changedColumnSet.oldColumn.name,
                             ),
                             1,
-                        )
-                        foreignKey.columnNames.push(
                             changedColumnSet.newColumn.name,
                         )
 
@@ -773,8 +771,8 @@ export abstract class AbstractSqliteQueryRunner
                                 changedColumnSet.oldColumn.name,
                             ),
                             1,
+                            changedColumnSet.newColumn.name,
                         )
-                        index.columnNames.push(changedColumnSet.newColumn.name)
 
                         // rename Index only if it has default constraint name
                         if (index.name === indexName) {
