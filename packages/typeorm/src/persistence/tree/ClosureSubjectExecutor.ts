@@ -101,7 +101,7 @@ export class ClosureSubjectExecutor {
                         const parentId =
                             column.referencedColumn!.getEntityValue(parent)
 
-                        if (!parentId)
+                        if (parentId === null || parentId === undefined)
                             throw new CannotAttachTreeChildrenEntityError(
                                 subject.metadata.name,
                             )
@@ -288,7 +288,7 @@ export class ClosureSubjectExecutor {
                         const parentId =
                             column.referencedColumn!.getEntityValue(parent)
 
-                        if (!parentId)
+                        if (parentId === null || parentId === undefined)
                             throw new CannotAttachTreeChildrenEntityError(
                                 subject.metadata.name,
                             )
