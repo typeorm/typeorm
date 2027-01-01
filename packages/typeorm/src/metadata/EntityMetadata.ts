@@ -347,7 +347,7 @@ export class EntityMetadata {
     eagerRelations: RelationMetadata[] = []
 
     /**
-     * List of eager relations this metadata has.
+     * List of lazy relations this metadata has.
      */
     lazyRelations: RelationMetadata[] = []
 
@@ -588,13 +588,22 @@ export class EntityMetadata {
             ret[this.dataSource.options.typename] = this.targetName
         }
 
-        this.lazyRelations.forEach((relation) =>
+        this.lazyRelations.forEach((relation) => {
+            let relationTarget = ret
+            if (relation.embeddedMetadata) {
+                for (const embedded of relation.embeddedMetadata
+                    .embeddedMetadataTree) {
+                    relationTarget[embedded.propertyName] ??= embedded.create()
+                    relationTarget = relationTarget[embedded.propertyName]
+                }
+            }
             this.dataSource.relationLoader.enableLazyLoad(
                 relation,
-                ret,
+                relationTarget,
                 queryRunner,
-            ),
-        )
+                ret,
+            )
+        })
         return ret
     }
 

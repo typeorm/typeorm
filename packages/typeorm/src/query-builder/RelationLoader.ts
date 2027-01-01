@@ -138,7 +138,7 @@ export class RelationLoader {
         const conditions = joinColumns
             .map((joinColumn) => {
                 return `${joinAliasName}.${
-                    joinColumn.propertyName
+                    joinColumn.propertyPath
                 } = ${mainAlias}.${joinColumn.referencedColumn!.propertyName}`
             })
             .join(" AND ")
@@ -457,11 +457,13 @@ export class RelationLoader {
      * @param relation
      * @param entity
      * @param queryRunner
+     * @param relationOwner Root entity containing the relation when it is embedded.
      */
     enableLazyLoad(
         relation: RelationMetadata,
         entity: ObjectLiteral,
         queryRunner?: QueryRunner,
+        relationOwner?: ObjectLiteral,
     ) {
         const relationLoader = this
         const dataIndex = "__" + relation.propertyName + "__" // in what property of the entity loaded data will be stored
@@ -504,7 +506,7 @@ export class RelationLoader {
 
                 // nothing is loaded yet, load relation data and save it in the model once they are loaded
                 const loader = relationLoader
-                    .load(relation, this, queryRunner)
+                    .load(relation, relationOwner ?? this, queryRunner)
                     .then((result) =>
                         relation.isOneToOne || relation.isManyToOne
                             ? result.length === 0
