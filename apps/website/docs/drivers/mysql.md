@@ -80,14 +80,20 @@ Additional options can be added to the `extra` object and will be passed directl
 
 ## Test a conditional decrement
 
-To test `Repository.decrement` against a temporary endpoint, map the connection's `user` to the `username` option on `DataSource`. Define the two columns with `EntitySchema` and leave schema synchronization disabled.
+Set `MYSQL_TEST_URL` to the connection URL for a local MySQL 8 test database. The test account needs permission to create temporary tables. If your test server requires a pinned public key for authentication, set `MYSQL_TEST_KEY_FILE` to the path of its trusted public key file.
 
-This example uses MyLiteDB, a MySQL-compatible test server. Install it with `npm install --save-dev mylitedb` alongside TypeORM and `mysql2`. Save the example as `stock.mjs` and run `node stock.mjs` with Node.js 24 or 26.
+With TypeORM and `mysql2` installed, save this example as `stock.mjs` and run `node stock.mjs`.
+
+A temporary table is visible only to the connection that created it. Use the same `QueryRunner` for setup and for the repository so that both use that connection.
 
 ```js
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { DataSource, EntitySchema, MoreThanOrEqual } from "typeorm"
-import { withServer } from "mylitedb/testing"
+
+const url = process.env.MYSQL_TEST_URL
+const keyFile = process.env.MYSQL_TEST_KEY_FILE
+assert.ok(url, "Set MYSQL_TEST_URL to a MySQL test database")
 
 const books = new EntitySchema({
     name: "books",
@@ -97,35 +103,37 @@ const books = new EntitySchema({
     },
 })
 
-await withServer(async (server) => {
-    await server.query("CREATE TABLE books (id INT PRIMARY KEY, stock INT NOT NULL)")
-    await server.query("INSERT INTO books VALUES (1, 5), (2, 10)")
-    const { user, host, port, database, password } = server.connectionOptions
-    const source = await new DataSource({
-        type: "mysql",
-        username: user,
-        host, port, database, password,
-        entities: [books],
-    }).initialize()
+const source = await new DataSource({
+    type: "mysql",
+    url,
+    extra: keyFile ? { serverPublicKey: readFileSync(keyFile) } : {},
+    entities: [books],
+}).initialize()
 
-    try {
-        const repo = source.getRepository(books)
-        for (const quantity of [2, 7]) {
-            await repo.decrement(
-                { id: 1, stock: MoreThanOrEqual(quantity) },
-                "stock",
-                quantity,
-            )
-            assert.equal((await repo.findOneByOrFail({ id: 1 })).stock, 3)
-            assert.equal((await repo.findOneByOrFail({ id: 2 })).stock, 10)
-        }
-    } finally {
-        await source.destroy()
+const runner = source.createQueryRunner()
+try {
+    await runner.query(
+        "CREATE TEMPORARY TABLE books (id INT PRIMARY KEY, stock INT NOT NULL)",
+    )
+    await runner.query("INSERT INTO books VALUES (1, 5), (2, 10)")
+    const repo = runner.manager.getRepository(books)
+    for (const quantity of [2, 7]) {
+        const result = await repo.decrement(
+            { id: 1, stock: MoreThanOrEqual(quantity) },
+            "stock",
+            quantity,
+        )
+        assert.equal(result.affected, quantity === 2 ? 1 : 0)
+        assert.equal((await repo.findOneByOrFail({ id: 1 })).stock, 3)
+        assert.equal((await repo.findOneByOrFail({ id: 2 })).stock, 10)
     }
-})
+} finally {
+    await runner.release()
+    await source.destroy()
+}
 ```
 
-The first update reserves two copies. The second requests seven, so `MoreThanOrEqual` excludes the row. The other book keeps all ten copies. The data source closes before the temporary server stops. Verify locking and transaction behavior on your target MySQL version separately.
+The first update reserves two copies. The second requests seven, so `MoreThanOrEqual` excludes the row. The other book keeps all ten copies. Destroying the data source closes the connection, which drops the temporary table.
 
 ## Column Types
 
