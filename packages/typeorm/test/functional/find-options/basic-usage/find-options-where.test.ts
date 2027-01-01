@@ -647,6 +647,45 @@ describe("find options > where", () => {
             }),
         ))
 
+    it("where relations with operators as one of OR conditions", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await prepareData(dataSource.manager)
+
+                const posts = await dataSource.getRepository(Post).find({
+                    select: { id: true },
+                    where: [{ title: "Post #3" }, { tags: MoreThan(1) }],
+                    order: { id: "asc" },
+                })
+                posts.should.be.eql([{ id: 1 }, { id: 3 }])
+
+                const postsByAuthor = await dataSource
+                    .getRepository(Post)
+                    .find({
+                        select: { id: true },
+                        where: [
+                            { title: "Post #3" },
+                            {
+                                title: "Post #2",
+                                author: { photos: MoreThan(1) },
+                            },
+                        ],
+                        order: { id: "asc" },
+                    })
+                postsByAuthor.should.be.eql([{ id: 2 }, { id: 3 }])
+
+                const tags = await dataSource.getRepository(Tag).find({
+                    where: [{ posts: LessThan(1) }, { posts: MoreThan(1) }],
+                    order: { id: "asc" },
+                })
+                tags.should.be.eql([
+                    { id: 1, name: "category #1" },
+                    { id: 2, name: "category #2" },
+                    { id: 3, name: "category #3" },
+                ])
+            }),
+        ))
+
     it("should throw when all nested relation conditions are undefined by default", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
