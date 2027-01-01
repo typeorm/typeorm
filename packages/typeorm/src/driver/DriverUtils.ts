@@ -129,23 +129,18 @@ export class DriverUtils {
             } else if (
                 mergedOptions.host === undefined &&
                 urlDriverOptions.hostReplicaSet &&
-                (!mergedOptions.replicaSet ||
-                    !mergedOptions.hostReplicaSet)
+                (!mergedOptions.replicaSet || !mergedOptions.hostReplicaSet)
             ) {
                 // replica set cleared (or seed list cleared) without
                 // an explicit host: fall back to the first url seed
                 // instead of the driver's 127.0.0.1 default
-                const firstSeed =
-                    urlDriverOptions.hostReplicaSet.split(",")[0]
+                const firstSeed = urlDriverOptions.hostReplicaSet.split(",")[0]
                 const seedMatch = firstSeed.match(
                     /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/,
                 )
                 if (seedMatch) {
                     mergedOptions.host = seedMatch[1]
-                    if (
-                        mergedOptions.port === undefined &&
-                        seedMatch[2]
-                    ) {
+                    if (mergedOptions.port === undefined && seedMatch[2]) {
                         mergedOptions.port = parseInt(seedMatch[2])
                     }
                 }
@@ -379,27 +374,26 @@ export class DriverUtils {
      */
     private static readonly mongoDBBooleanOptions: ReadonlySet<
         keyof MongoDataSourceOptions
-    > =
-        new Set([
-            "directConnection",
-            "forceServerObjectId",
-            "ignoreUndefined",
-            "loadBalanced",
-            "monitorCommands",
-            "noDelay",
-            "promoteBuffers",
-            "promoteLongs",
-            "promoteValues",
-            "raw",
-            "retryReads",
-            "retryWrites",
-            "serializeFunctions",
-            "ssl",
-            "tls",
-            "tlsAllowInvalidCertificates",
-            "tlsAllowInvalidHostnames",
-            "tlsInsecure",
-        ])
+    > = new Set([
+        "directConnection",
+        "forceServerObjectId",
+        "ignoreUndefined",
+        "loadBalanced",
+        "monitorCommands",
+        "noDelay",
+        "promoteBuffers",
+        "promoteLongs",
+        "promoteValues",
+        "raw",
+        "retryReads",
+        "retryWrites",
+        "serializeFunctions",
+        "ssl",
+        "tls",
+        "tlsAllowInvalidCertificates",
+        "tlsAllowInvalidHostnames",
+        "tlsInsecure",
+    ])
 
     /**
      * Known MongoDB option names, used to canonicalise the
@@ -477,9 +471,7 @@ export class DriverUtils {
         value: string,
     ): string | boolean {
         if (
-            this.mongoDBBooleanOptions.has(
-                key as keyof MongoDataSourceOptions,
-            )
+            this.mongoDBBooleanOptions.has(key as keyof MongoDataSourceOptions)
         ) {
             if (value?.toLowerCase() === "true") return true
             if (value?.toLowerCase() === "false") return false
