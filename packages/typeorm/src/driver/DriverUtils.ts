@@ -71,13 +71,7 @@ export class DriverUtils {
                 urlDriverOptions.sid = urlDriverOptions.database
             }
 
-            for (const key of Object.keys(urlDriverOptions)) {
-                if (typeof urlDriverOptions[key] === "undefined") {
-                    delete urlDriverOptions[key]
-                }
-            }
-
-            return Object.assign({}, options, urlDriverOptions)
+            return this.mergeUrlDriverOptions(options, urlDriverOptions)
         }
         return Object.assign({}, options)
     }
@@ -106,13 +100,7 @@ export class DriverUtils {
                 urlDriverOptions.sid = urlDriverOptions.database
             }
 
-            for (const key of Object.keys(urlDriverOptions)) {
-                if (typeof urlDriverOptions[key] === "undefined") {
-                    delete urlDriverOptions[key]
-                }
-            }
-
-            return Object.assign({}, options, urlDriverOptions)
+            return this.mergeUrlDriverOptions(options, urlDriverOptions)
         }
         return Object.assign({}, options)
     }
@@ -160,6 +148,36 @@ export class DriverUtils {
     // -------------------------------------------------------------------------
     // Private Static Methods
     // -------------------------------------------------------------------------
+    /**
+     * Merges options parsed from a connection url with explicitly given
+     * options. Explicit options take precedence over url parameters, as
+     * documented ("other connection options will override parameters set
+     * from url"), so url values only fill in what was not set explicitly.
+     * `undefined` values are stripped from both sides first: an explicit
+     * `undefined` must not overwrite a value parsed from the url.
+     *
+     * @param options
+     * @param urlDriverOptions
+     */
+    private static mergeUrlDriverOptions(
+        options: any,
+        urlDriverOptions: { [key: string]: any },
+    ): any {
+        for (const key of Object.keys(urlDriverOptions)) {
+            if (typeof urlDriverOptions[key] === "undefined") {
+                delete urlDriverOptions[key]
+            }
+        }
+
+        const explicitOptions: { [key: string]: any } = {}
+        for (const key of Object.keys(options)) {
+            if (typeof options[key] !== "undefined") {
+                explicitOptions[key] = options[key]
+            }
+        }
+
+        return Object.assign({}, urlDriverOptions, explicitOptions)
+    }
 
     /**
      * Extracts connection data from the connection url.
@@ -231,7 +249,10 @@ export class DriverUtils {
             optionsList.forEach((optionItem) => {
                 optionKey = optionItem.split("=")[0]
                 optionValue = optionItem.split("=")[1]
-                optionsObject[optionKey] = optionValue
+                optionsObject[optionKey] = this.parseMongoDBOptionValue(
+                    optionKey,
+                    optionValue,
+                )
             })
 
             // specific replicaSet value to set options about hostReplicaSet
@@ -266,6 +287,44 @@ export class DriverUtils {
         return connectionUrl
     }
 
+    /**
+     * MongoDB options that are booleans in `MongoDataSourceOptions` (plus
+     * the boolean `MongoClientOptions` accepted in a connection string).
+     * Values parsed from a connection url are strings, so without this
+     * conversion e.g. `tls=false` would stay the truthy string `"false"`.
+     */
+    private static readonly mongoDBBooleanOptions: ReadonlySet<string> =
+        new Set([
+            "directConnection",
+            "forceServerObjectId",
+            "ignoreUndefined",
+            "loadBalanced",
+            "monitorCommands",
+            "noDelay",
+            "promoteBuffers",
+            "promoteLongs",
+            "promoteValues",
+            "raw",
+            "retryReads",
+            "retryWrites",
+            "serializeFunctions",
+            "ssl",
+            "tls",
+            "tlsAllowInvalidCertificates",
+            "tlsAllowInvalidHostnames",
+            "tlsInsecure",
+        ])
+
+    private static parseMongoDBOptionValue(
+        key: string,
+        value: string,
+    ): string | boolean {
+        if (this.mongoDBBooleanOptions.has(key)) {
+            if (value?.toLowerCase() === "true") return true
+            if (value?.toLowerCase() === "false") return false
+        }
+        return value
+    }
     private static parseCredentials(base: string): {
         username: string
         password: string
