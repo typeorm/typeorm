@@ -1411,8 +1411,11 @@ export class SapQueryRunner extends BaseQueryRunner implements QueryRunner {
                         )
 
                     // replace old column name with new column name
-                    columnNames.splice(columnNames.indexOf(oldColumn.name), 1)
-                    columnNames.push(newColumn.name)
+                    columnNames.splice(
+                        columnNames.indexOf(oldColumn.name),
+                        1,
+                        newColumn.name,
+                    )
                     const columnNamesString = columnNames
                         .map((columnName) => `"${columnName}"`)
                         .join(", ")
@@ -1486,8 +1489,8 @@ export class SapQueryRunner extends BaseQueryRunner implements QueryRunner {
                     index.columnNames.splice(
                         index.columnNames.indexOf(oldColumn.name),
                         1,
+                        newColumn.name,
                     )
-                    index.columnNames.push(newColumn.name)
                     const newIndexName =
                         this.dataSource.namingStrategy.indexName(
                             clonedTable,
@@ -1515,8 +1518,8 @@ export class SapQueryRunner extends BaseQueryRunner implements QueryRunner {
                         foreignKey.columnNames.splice(
                             foreignKey.columnNames.indexOf(oldColumn.name),
                             1,
+                            newColumn.name,
                         )
-                        foreignKey.columnNames.push(newColumn.name)
                         const newForeignKeyName =
                             this.dataSource.namingStrategy.foreignKeyName(
                                 clonedTable,
