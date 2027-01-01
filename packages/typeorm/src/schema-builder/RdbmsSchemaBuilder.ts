@@ -368,6 +368,10 @@ export class RdbmsSchemaBuilder implements SchemaBuilder {
             )
                 continue
 
+            this.restoreDefaultLength(
+                renamedTableColumns[0],
+                renamedMetadataColumns[0],
+            )
             const renamedColumn = renamedTableColumns[0].clone()
             renamedColumn.name = renamedMetadataColumns[0].databaseName
 
@@ -380,6 +384,26 @@ export class RdbmsSchemaBuilder implements SchemaBuilder {
                 renamedColumn,
             )
         }
+    }
+
+    /**
+     * Restores the default length that loading left empty, when the entity column expects a length.
+     *
+     * @param tableColumn Table column that the metadata renames.
+     * @param columnMetadata Entity column it is renamed to.
+     */
+    protected restoreDefaultLength(
+        tableColumn: TableColumn,
+        columnMetadata: ColumnMetadata,
+    ): void {
+        if (tableColumn.length) return
+
+        const defaultLength =
+            this.dataSource.driver.dataTypeDefaults?.[tableColumn.type]?.length
+        if (!defaultLength) return
+
+        if (this.dataSource.driver.getColumnLength(columnMetadata))
+            tableColumn.length = defaultLength.toString()
     }
 
     private shouldDropIndices(
