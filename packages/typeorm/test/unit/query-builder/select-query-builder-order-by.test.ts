@@ -102,6 +102,43 @@ describe("SelectQueryBuilder pagination order-by resolution", () => {
         })
     })
 
+    it("resolves order-by on an unaliased raw table selection by its column name", () => {
+        const [selects, orderBys] = resolve(
+            baseQuery()
+                .leftJoin("extra_table", "extra", "extra.post_id = post.id")
+                .addSelect("extra.score")
+                .orderBy("extra.score", "DESC"),
+        )
+        // the inner query projects `extra.score` as `score`, so the
+        // pagination query must not reference `extra_score`
+        expect(selects).to.equal('"distinctAlias"."score"')
+        expect(orderBys).to.deep.equal({
+            '"distinctAlias"."score"': "DESC",
+        })
+    })
+
+    it("resolves order-by on an unaliased subquery selection by its column name", () => {
+        const [selects, orderBys] = resolve(
+            baseQuery()
+                .leftJoin(
+                    (subQuery) =>
+                        subQuery
+                            .select("c.id", "cid")
+                            .addSelect("COUNT(*)", "cnt")
+                            .from("category", "c")
+                            .groupBy("c.id"),
+                    "stats",
+                    "stats.cid = category.id",
+                )
+                .addSelect("stats.cnt")
+                .orderBy("stats.cnt", "DESC"),
+        )
+        expect(selects).to.equal('"distinctAlias"."cnt"')
+        expect(orderBys).to.deep.equal({
+            '"distinctAlias"."cnt"': "DESC",
+        })
+    })
+
     it("resolves order-by on a selected expression by its alias", () => {
         const [selects, orderBys] = resolve(
             baseQuery()
