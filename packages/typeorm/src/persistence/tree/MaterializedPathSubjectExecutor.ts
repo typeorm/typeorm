@@ -1,6 +1,7 @@
 import type { Subject } from "../Subject"
 import type { QueryRunner } from "../../query-runner/QueryRunner"
 import { OrmUtils } from "../../util/OrmUtils"
+import { DriverUtils } from "../../driver/DriverUtils"
 import type { ObjectLiteral } from "../../common/ObjectLiteral"
 import type { ColumnMetadata } from "../../metadata/ColumnMetadata"
 import { EntityMetadata } from "../../metadata/EntityMetadata"
@@ -121,18 +122,22 @@ export class MaterializedPathSubjectExecutor {
 
         const propertyPath =
             subject.metadata.materializedPathColumn!.propertyPath
+        const driver = this.queryRunner.dataSource.driver
+        const pathColumn = driver.escape(propertyPath)
+        // The leading dot stops "1." from also matching the end of "11."
+        const dottedPath = DriverUtils.isSQLiteFamily(driver)
+            ? `'.' || ${pathColumn}`
+            : `CONCAT('.', ${pathColumn})`
+        const newPath = `REPLACE(${dottedPath}, '.${oldParentPath}${entityPath}.', '${newParentPath}${entityPath}.')`
         await this.queryRunner.manager
             .createQueryBuilder()
             .update(subject.metadata.target)
-            .set({
-                [propertyPath]: () =>
-                    `REPLACE(${this.queryRunner.dataSource.driver.escape(
-                        propertyPath,
-                    )}, '${oldParentPath}${entityPath}.', '${newParentPath}${entityPath}.')`,
-            } as any)
+            .set({ [propertyPath]: () => newPath } as any)
             .where(`${propertyPath} LIKE :path`, {
                 path: `${oldParentPath}${entityPath}.%`,
             })
+            // LIKE also selects "axb." for "a_b.", REPLACE does not change it
+            .andWhere(`${newPath} <> ${dottedPath}`)
             .execute()
     }
 

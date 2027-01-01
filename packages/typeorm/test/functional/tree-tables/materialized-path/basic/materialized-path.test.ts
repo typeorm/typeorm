@@ -663,6 +663,42 @@ describe("tree-tables > materialized-path", () => {
             ))
     })
 
+    it("should keep the paths of the children when a root is moved under another root", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                const categoryRepository =
+                    dataSource.getTreeRepository(Category)
+
+                const a1 = new Category()
+                a1.name = "a1"
+                await categoryRepository.save(a1)
+
+                const b1 = new Category()
+                b1.name = "b1"
+                await categoryRepository.save(b1)
+
+                // Ten children, so that one id (11) ends with the id of a1 (1)
+                const children: Category[] = []
+                for (let i = 0; i < 10; i++) {
+                    const child = new Category()
+                    child.name = `a1${i}`
+                    child.parentCategory = a1
+                    children.push(await categoryRepository.save(child))
+                }
+
+                a1.parentCategory = b1
+                await categoryRepository.save(a1)
+
+                for (const child of children) {
+                    const ancestors =
+                        await categoryRepository.findAncestors(child)
+                    ancestors
+                        .map((ancestor) => ancestor.id)
+                        .should.have.members([b1.id, a1.id, child.id])
+                }
+            }),
+        ))
+
     it("should compute path correctly when tree is implicitly saved (cascade: true) through related entity", () =>
         Promise.all(
             dataSources.map(async (dataSource) => {
