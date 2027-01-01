@@ -801,6 +801,36 @@ export abstract class BaseQueryRunner implements AsyncDisposable {
     }
 
     /**
+     * Gets the unique constraint name from entity metadata for the given column,
+     * if the constraint was explicitly named (e.g. one-to-one relation constraint).
+     *
+     * @param table
+     * @param column
+     */
+    protected getMetadataUniqueConstraintName(
+        table: Table,
+        column: TableColumn,
+    ): string | undefined {
+        if (!this.dataSource.hasMetadata(table.name)) return undefined
+
+        const metadata = this.dataSource.getMetadata(table.name)
+        const unique = metadata.uniques.find(
+            (unique) =>
+                unique.columns.length === 1 &&
+                unique.columns[0].databaseName === column.name,
+        )
+        if (unique?.givenName) return unique.name
+
+        const index = metadata.indices.find(
+            (index) =>
+                index.isUnique &&
+                index.columns.length === 1 &&
+                index.columns[0].databaseName === column.name,
+        )
+        return index?.givenName ? index.name : undefined
+    }
+
+    /**
      * Generated an index name for a table and index
      *
      * @param table

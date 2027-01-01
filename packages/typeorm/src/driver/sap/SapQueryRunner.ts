@@ -1263,9 +1263,11 @@ export class SapQueryRunner extends BaseQueryRunner implements QueryRunner {
             downQueries.push(this.dropIndexSql(table, columnIndex))
         } else if (column.isUnique) {
             const uniqueIndex = new TableIndex({
-                name: this.dataSource.namingStrategy.indexName(table, [
-                    column.name,
-                ]),
+                name:
+                    this.getMetadataUniqueConstraintName(table, column) ??
+                    this.dataSource.namingStrategy.indexName(table, [
+                        column.name,
+                    ]),
                 columnNames: [column.name],
                 isUnique: true,
             })
