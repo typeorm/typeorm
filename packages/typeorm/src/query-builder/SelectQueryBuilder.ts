@@ -3791,6 +3791,28 @@ export class SelectQueryBuilder<Entity extends ObjectLiteral>
                     this.escape(select.aliasName)
                 )
 
+            // an unaliased selection from a raw table or subquery join
+            // is projected by the inner query under its bare column
+            // name (e.g. `extra.score` becomes `score`), not under a
+            // synthesized `extra_score` alias
+            if (select && orderCriteria.indexOf(".") !== -1) {
+                const aliasName = orderCriteria.split(".")[0]
+                const alias = this.expressionMap.aliases.find(
+                    (alias) => alias.name === aliasName,
+                )
+                if (alias && !alias.hasMetadata) {
+                    const columnName = orderCriteria
+                        .split(".")
+                        .pop()!
+                        .replace(/^[`"\[]|[`"\]]$/g, "")
+                    return (
+                        this.escape(parentAlias) +
+                        "." +
+                        this.escape(columnName)
+                    )
+                }
+            }
+
             if (orderCriteria.indexOf(".") !== -1) {
                 const criteriaParts = orderCriteria.split(".")
                 const aliasName = criteriaParts[0]
