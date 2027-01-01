@@ -78,6 +78,63 @@ See [Data Source Options](../data-source/2-data-source-options.md) for the commo
 
 Additional options can be added to the `extra` object and will be passed directly to the client library. See more in the [mysql2 documentation](https://sidorares.github.io/node-mysql2/docs).
 
+## Test a conditional decrement
+
+Set `MYSQL_TEST_URL` to the connection URL for a local MySQL 8 test database. The test account needs permission to create temporary tables. If your test server requires a pinned public key for authentication, set `MYSQL_TEST_KEY_FILE` to the path of its trusted public key file.
+
+With TypeORM and `mysql2` installed, save this example as `stock.mjs` and run `node stock.mjs`.
+
+A temporary table is visible only to the connection that created it. Use the same `QueryRunner` for setup and for the repository so that both use that connection.
+
+```js
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { DataSource, EntitySchema, MoreThanOrEqual } from "typeorm"
+
+const url = process.env.MYSQL_TEST_URL
+const keyFile = process.env.MYSQL_TEST_KEY_FILE
+assert.ok(url, "Set MYSQL_TEST_URL to a MySQL test database")
+
+const books = new EntitySchema({
+    name: "books",
+    columns: {
+        id: { type: Number, primary: true },
+        stock: { type: Number },
+    },
+})
+
+const source = await new DataSource({
+    type: "mysql",
+    url,
+    extra: keyFile ? { serverPublicKey: readFileSync(keyFile) } : {},
+    entities: [books],
+}).initialize()
+
+const runner = source.createQueryRunner()
+try {
+    await runner.query(
+        "CREATE TEMPORARY TABLE books (id INT PRIMARY KEY, stock INT NOT NULL)",
+    )
+    await runner.query("INSERT INTO books VALUES (1, 5), (2, 10)")
+    const repo = runner.manager.getRepository(books)
+    for (const quantity of [2, 7]) {
+        const result = await repo.decrement(
+            { id: 1, stock: MoreThanOrEqual(quantity) },
+            "stock",
+            quantity,
+        )
+        assert.equal(result.affected, quantity === 2 ? 1 : 0)
+        assert.equal((await repo.findOneByOrFail({ id: 1 })).stock, 3)
+        assert.equal((await repo.findOneByOrFail({ id: 2 })).stock, 10)
+    }
+} finally {
+    await runner.release()
+    await source.destroy()
+}
+```
+
+The first update reserves two copies. The second requests seven, so `MoreThanOrEqual` excludes the row. The other book keeps all ten copies. Destroying the data source closes the connection, which drops the temporary table.
+
 ## Column Types
 
 `bit`, `int`, `integer`, `tinyint`, `smallint`, `mediumint`, `bigint`, `float`, `double`, `double precision`, `dec`, `decimal`, `numeric`, `fixed`, `bool`, `boolean`, `date`, `datetime`, `timestamp`, `time`, `year`, `char`, `nchar`, `national char`, `varchar`, `nvarchar`, `national varchar`, `text`, `tinytext`, `mediumtext`, `blob`, `longtext`, `tinyblob`, `mediumblob`, `longblob`, `enum`, `set`, `json`, `binary`, `varbinary`, `geometry`, `point`, `linestring`, `polygon`, `multipoint`, `multilinestring`, `multipolygon`, `geometrycollection`, `uuid`, `inet4`, `inet6`
