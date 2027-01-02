@@ -1196,10 +1196,11 @@ export class PostgresQueryRunner
         // create unique constraint
         if (column.isUnique) {
             const uniqueConstraint = new TableUnique({
-                name: this.dataSource.namingStrategy.uniqueConstraintName(
-                    table,
-                    [column.name],
-                ),
+                name:
+                    this.getRelationUniqueConstraintName(table, column) ??
+                    this.dataSource.namingStrategy.uniqueConstraintName(table, [
+                        column.name,
+                    ]),
                 columnNames: [column.name],
             })
             clonedTable.uniques.push(uniqueConstraint)
@@ -4872,6 +4873,49 @@ export class PostgresQueryRunner
                 table,
             )} DROP CONSTRAINT ${ifExistsClause}"${primaryKeyName}"`,
         )
+    }
+
+    /**
+     * Finds the one-to-one relation constraint for the same physical table and column.
+     * @param table Target database table.
+     * @param column Column being added.
+     * @returns The relation constraint name, if present.
+     */
+    private getRelationUniqueConstraintName(
+        table: Table,
+        column: TableColumn,
+    ): string | undefined {
+        const target = this.driver.parseTableName(table)
+        for (const metadata of this.dataSource.entityMetadatas) {
+            const candidate = this.driver.parseTableName(metadata)
+            if (
+                candidate.tableName !== target.tableName ||
+                candidate.schema !== target.schema ||
+                candidate.database !== target.database
+            ) {
+                continue
+            }
+            const relation = metadata.relations.find(
+                (relation) =>
+                    relation.isOneToOneOwner &&
+                    relation.joinColumns.length === 1 &&
+                    relation.joinColumns[0].databaseName === column.name,
+            )
+            if (!relation) continue
+
+            const name = this.dataSource.namingStrategy.relationConstraintName(
+                metadata.tableName,
+                [column.name],
+            )
+            const unique = metadata.uniques.find(
+                (unique) =>
+                    unique.name === name &&
+                    unique.columns.length === 1 &&
+                    unique.columns[0].databaseName === column.name,
+            )
+            if (unique) return unique.name
+        }
+        return undefined
     }
 
     /**
