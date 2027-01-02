@@ -3217,18 +3217,18 @@ export class SqlServerQueryRunner
                 const condition = tables
                     .map(
                         ({ TABLE_SCHEMA, TABLE_NAME }) =>
-                            `("TABLE_SCHEMA" = '${TABLE_SCHEMA}' AND "TABLE_NAME" = '${TABLE_NAME}')`,
+                            `("columns"."TABLE_SCHEMA" = '${TABLE_SCHEMA}' AND "columns"."TABLE_NAME" = '${TABLE_NAME}')`,
                     )
-                    .join("OR")
+                    .join(" OR ")
 
                 return (
-                    `SELECT "COLUMNS".*, "cc"."is_persisted", "cc"."definition" ` +
-                    `FROM "${TABLE_CATALOG}"."INFORMATION_SCHEMA"."COLUMNS" ` +
-                    `LEFT JOIN "${TABLE_CATALOG}"."sys"."schemas" "ss" ON "ss"."name" = "TABLE_SCHEMA" ` +
-                    `LEFT JOIN "${TABLE_CATALOG}"."sys"."tables" "st" ON "st"."name" = "TABLE_NAME" ` +
+                    `SELECT "columns".*, "cc"."is_persisted", "cc"."definition" ` +
+                    `FROM "${TABLE_CATALOG}"."INFORMATION_SCHEMA"."COLUMNS" "columns" ` +
+                    `LEFT JOIN "${TABLE_CATALOG}"."sys"."schemas" "ss" ON "ss"."name" = "columns"."TABLE_SCHEMA" ` +
+                    `LEFT JOIN "${TABLE_CATALOG}"."sys"."tables" "st" ON "st"."name" = "columns"."TABLE_NAME" ` +
                     `AND "st"."schema_id" = "ss"."schema_id" ` +
                     `LEFT JOIN "${TABLE_CATALOG}"."sys"."columns" "sc" ON "sc"."object_id" = "st"."object_id" ` +
-                    `AND "sc"."name" = "COLUMN_NAME" ` +
+                    `AND "sc"."name" = "columns"."COLUMN_NAME" ` +
                     `LEFT JOIN "${TABLE_CATALOG}"."sys"."computed_columns" "cc" ON "cc"."object_id" = "sc"."object_id" ` +
                     `AND "cc"."column_id" = "sc"."column_id" ` +
                     `WHERE (${condition})`

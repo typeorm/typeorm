@@ -82,6 +82,26 @@ describe("database schema > generated columns > mssql", () => {
                 )
                 nameCol.generatedType!.should.be.equal("STORED")
 
+                // A regular column must not be reported as computed just
+                // because another table has a computed column with the
+                // same name. See issue #12242.
+                const regularTable =
+                    (await queryRunner.getTable("table_with_regular"))!
+                const regularFullName =
+                    regularTable.findColumnByName("fullName")!
+                expect(regularFullName.generatedType).to.be.undefined
+                expect(regularFullName.asExpression).to.be.undefined
+
+                const computedTable = (await queryRunner.getTable(
+                    "table_with_computed",
+                ))!
+                const computedFullName =
+                    computedTable.findColumnByName("fullName")!
+                computedFullName.generatedType!.should.be.equal("STORED")
+                computedFullName.asExpression!.should.be.equal(
+                    `"firstName" + ' ' + "lastName"`,
+                )
+
                 const metadataRecords = await queryRunner.query(
                     `SELECT * FROM "typeorm_metadata" WHERE "table" = 'human' AND "schema" = 'test_schema' AND "database" = 'test_database'`,
                 )
