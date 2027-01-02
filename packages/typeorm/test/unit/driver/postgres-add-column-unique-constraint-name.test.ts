@@ -4,6 +4,7 @@ import {
     Column,
     DataSource,
     Entity,
+    Index,
     JoinColumn,
     OneToOne,
     PrimaryGeneratedColumn,
@@ -29,9 +30,32 @@ class Customer {
     @Column({ unique: true })
     email: string
 
+    @Index("customer_indexed_email", { unique: true })
+    @Column({ unique: true })
+    indexedEmail: string
+
     @OneToOne(() => Profile)
     @JoinColumn()
     profile: Profile
+}
+
+@Entity("shared_customer", { schema: "a" })
+class SchemaACustomer {
+    @PrimaryGeneratedColumn()
+    id: number
+
+    @OneToOne(() => Profile)
+    @JoinColumn()
+    profile: Profile
+}
+
+@Entity("shared_customer", { schema: "b" })
+class SchemaBCustomer {
+    @PrimaryGeneratedColumn()
+    id: number
+
+    @Column({ unique: true, type: "integer" })
+    profileId: number
 }
 
 // Regression for https://github.com/typeorm/typeorm/issues/12952
@@ -42,7 +66,7 @@ describe("PostgresQueryRunner > addColumn > unique constraint name", () => {
     beforeEach(async () => {
         dataSource = new DataSource({
             type: "postgres",
-            entities: [Customer, Profile],
+            entities: [Customer, Profile, SchemaACustomer, SchemaBCustomer],
         })
         await (dataSource as any).buildMetadatas()
         queryRunner = dataSource.createQueryRunner("master")
@@ -127,6 +151,72 @@ describe("PostgresQueryRunner > addColumn > unique constraint name", () => {
             .upQueries.map((query) => query.query)
         expect(upQueries).to.include(
             `ALTER TABLE "customer" ADD CONSTRAINT "${expectedName}" UNIQUE ("email")`,
+        )
+    })
+    it("should not reuse the name of an independent unique index", async () => {
+        const table = new Table({ name: "customer" })
+        const column = new TableColumn({
+            name: "indexedEmail",
+            type: "varchar",
+            isUnique: true,
+        })
+        const expectedName = dataSource.namingStrategy.uniqueConstraintName(
+            table,
+            [column.name],
+        )
+        await queryRunner.addColumn(table, column)
+        const upQueries = queryRunner
+            .getMemorySql()
+            .upQueries.map((q) => q.query)
+        expect(upQueries).to.include(
+            `ALTER TABLE "customer" ADD CONSTRAINT "${expectedName}" UNIQUE ("indexedEmail")`,
+        )
+        expect(
+            upQueries.some((query) =>
+                query.includes('CONSTRAINT "customer_indexed_email"'),
+            ),
+        ).to.be.false
+    })
+
+    it("should not reuse relation metadata from a different schema", async () => {
+        const table = new Table({ name: "shared_customer", schema: "b" })
+        const column = new TableColumn({
+            name: "profileId",
+            type: "integer",
+            isUnique: true,
+        })
+        const expectedName = dataSource.namingStrategy.uniqueConstraintName(
+            table,
+            [column.name],
+        )
+        await queryRunner.addColumn(table, column)
+        const upQueries = queryRunner
+            .getMemorySql()
+            .upQueries.map((q) => q.query)
+        expect(upQueries).to.include(
+            `ALTER TABLE "b"."shared_customer" ADD CONSTRAINT "${expectedName}" UNIQUE ("profileId")`,
+        )
+    })
+
+    it("should use relation metadata for a matching schema", async () => {
+        const table = new Table({ name: "shared_customer", schema: "a" })
+        const column = new TableColumn({
+            name: "profileId",
+            type: "integer",
+            isUnique: true,
+        })
+        const relationUnique = dataSource
+            .getMetadata(SchemaACustomer)
+            .uniques.find(
+                (unique) => unique.columns[0]?.databaseName === column.name,
+            )
+        expect(relationUnique?.name).to.match(/^REL_/)
+        await queryRunner.addColumn(table, column)
+        const upQueries = queryRunner
+            .getMemorySql()
+            .upQueries.map((q) => q.query)
+        expect(upQueries).to.include(
+            `ALTER TABLE "a"."shared_customer" ADD CONSTRAINT "${relationUnique!.name}" UNIQUE ("profileId")`,
         )
     })
 })

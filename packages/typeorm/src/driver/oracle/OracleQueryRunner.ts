@@ -1042,12 +1042,10 @@ export class OracleQueryRunner extends BaseQueryRunner implements QueryRunner {
         // create unique constraint
         if (column.isUnique) {
             const uniqueConstraint = new TableUnique({
-                name:
-                    this.getMetadataUniqueConstraintName(table, column) ??
-                    this.dataSource.namingStrategy.uniqueConstraintName(
-                        table,
-                        [column.name],
-                    ),
+                name: this.dataSource.namingStrategy.uniqueConstraintName(
+                    table,
+                    [column.name],
+                ),
                 columnNames: [column.name],
             })
             clonedTable.uniques.push(uniqueConstraint)

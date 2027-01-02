@@ -614,28 +614,7 @@ export abstract class AbstractSqliteQueryRunner
             ? tableOrName
             : await this.getCachedTable(tableOrName)
         const changedTable = table.clone()
-        columns.forEach((column) => {
-            changedTable.addColumn(column)
-            if (
-                column.isUnique &&
-                !changedTable.uniques.some(
-                    (unique) =>
-                        unique.columnNames.length === 1 &&
-                        unique.columnNames[0] === column.name,
-                )
-            ) {
-                const uniqueName =
-                    this.getMetadataUniqueConstraintName(table, column)
-                if (uniqueName) {
-                    changedTable.uniques.push(
-                        new TableUnique({
-                            name: uniqueName,
-                            columnNames: [column.name],
-                        }),
-                    )
-                }
-            }
-        })
+        columns.forEach((column) => changedTable.addColumn(column))
         await this.recreateTable(changedTable, table)
     }
 
